@@ -1,0 +1,29 @@
+# Learner Lab 頁面存檔，可能含登入資訊
+*.mhtml
+
+# AWS 金鑰和本機設定
+.env
+.aws/
+*.pem
+credentials
+
+# 測試影片和轉檔產物（太大，放 S3 或各自本機）
+*.mp4
+*.mkv
+*.mov
+*.webm
+*.m4a
+*.aac
+*.log
+out/
+segments/
+
+# Python（用 uv）
+.venv/
+__pycache__/
+*.pyc
+
+# 系統檔
+.DS_Store
+Thumbs.db
+~$*

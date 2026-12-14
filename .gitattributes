@@ -1,0 +1,2 @@
+# shell 腳本要在 EC2（Linux）上跑，一律用 LF
+*.sh text eol=lf
