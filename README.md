@@ -4,6 +4,16 @@
 
 > **換題說明**：11/18 提案用的是「NCUACG 社團網站上 AWS」。之後教授回覆「500 人 10 分鐘簽到負載太小，要找持續性高負載的工作」，11/25 動畫社也投票決定不寫社團網站，所以改成這個題目。改題目不用另外告知教授。
 
+**repo 裡的檔案**
+
+| 檔案 | 內容 |
+| --- | --- |
+| [docs/EC2實測步驟.md](docs/EC2實測步驟.md) | 在 c5.large 上量單機轉檔和切段時間 |
+| [scripts/bench.sh](scripts/bench.sh) | 上面用的計時腳本 |
+| [docs/提案簡報草稿.md](docs/提案簡報草稿.md) | 轉檔題目的提案簡報草稿（中文；期末投影片要用英文另外做） |
+| [docs/TODO.md](docs/TODO.md) | 待辦想法 |
+| [docs/course/](docs/course/) | 老師給的期末報告說明和 Word 範本 |
+
 ## 零、課程要求
 
 - **組員**：3 人。
@@ -18,14 +28,14 @@
   2. 英文投影片。
   3. 期末報告 PDF，**不含**個人心得和貢獻比例。
   4. 投影片和報告壓成一個 zip 上傳。
-- **個人要交**（eeclass 個人作業「Individual Report」）：個人心得和貢獻比例，檔名「學號_姓名」，中文或英文都可以。用 `Indivisual Report.docx` 範本；範本標題寫成「Machine Learning Final Paper」，要改成 Cloud Computing。
+- **個人要交**（eeclass 個人作業「Individual Report」）：個人心得和貢獻比例，檔名「學號_姓名」，中文或英文都可以。用 [`Indivisual Report.docx`](<docs/course/Indivisual Report.docx>) 範本；範本標題寫成「Machine Learning Final Paper」，要改成 Cloud Computing。
 - **影片**：共 15 分鐘，10 分鐘英文簡報加 5 分鐘 demo（展示怎麼執行、執行結果）。**不能用 AI 配音**，要自己講。
 - **投影片**：英文。內容：
   1. Motivation and Objectives
   2. Related Work／Market Survey
   3. Solution Overview：應用介紹、系統架構圖、用了哪些雲端技術和怎麼用
   4. Project Outcomes
-- **報告**：英文 PDF，A4、12 號字、單行間距，至少 6 頁（主報告 5 頁加個人心得 1 頁）。用 `Group Final Proejct Report_StudentID.docx` 範本，章節：
+- **報告**：英文 PDF，A4、12 號字、單行間距，至少 6 頁（主報告 5 頁加個人心得 1 頁）。用 [`Group Final Proejct Report_StudentID.docx`](<docs/course/Group Final Proejct Report_StudentID.docx>) 範本，章節：
   1. Motivation and Objectives
   2. Related Work／Market Survey：找相關論文或市面產品，說明做法和限制，**用表格比較**和我們的差別
   3. Solution Overview：應用介紹、系統架構圖、雲端技術和怎麼用
@@ -102,7 +112,7 @@
 
 ### 風險
 
-1. **單機轉太快，負載撐不起來**：先用 `bench.sh` 在 c5.large 上實測。太快就改用 4K 影片、較慢的 x264 preset，或一次丟更多支。
+1. **單機轉太快，負載撐不起來**：先用 [`scripts/bench.sh`](scripts/bench.sh) 在 c5.large 上實測（步驟見 [EC2 實測步驟](docs/EC2實測步驟.md)）。太快就改用 4K 影片、較慢的 x264 preset，或一次丟更多支。
 2. **Learner Lab 的限制**：見下一節，最危險的是 EC2 台數。
 3. **測試影片授權**：只用 CC 授權的影片，例如 Blender 官方的開放電影（Big Buck Bunny、Sintel、Tears of Steel，都有 4K 版本）。不要用動畫番劇或 MV 當測試素材，展示和報告都會有版權問題。fftoolbox 的 `sample/`（snooze、Project DIVA）只能在自己電腦上測試，不能放進 demo 或上傳 YouTube。燒字幕的 demo 用 CC 影片配自己做的字幕，或 fftoolbox 的 `tests/data/karaoke.ass`。
 
