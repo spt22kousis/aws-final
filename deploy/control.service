@@ -1,0 +1,15 @@
+[Unit]
+Description=tc control loop (split, allocate, merge)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/transcode.env
+Environment=PYTHONUNBUFFERED=1 PYTHONUTF8=1
+WorkingDirectory=/opt/app
+ExecStart=/opt/app/.venv/bin/python -m app.control
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

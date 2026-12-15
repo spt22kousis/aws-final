@@ -16,6 +16,7 @@ credentials
 *.aac
 *.log
 out/
+runs/
 segments/
 
 # Python（用 uv）
@@ -27,3 +28,4 @@ __pycache__/
 .DS_Store
 Thumbs.db
 ~$*
+.pytest_cache/

@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>雲端轉檔工具箱</title>
+<style>
+  :root { --fg: #1d2330; --muted: #5d6677; --line: #d9dde5; --accent: #2f6fde; --bad: #c62828; --ok: #2e7d32; --bg: #f6f7f9; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 system-ui, "Noto Sans TC", "Microsoft JhengHei", sans-serif; color: var(--fg); background: var(--bg); }
+  main { max-width: 640px; margin: 32px auto; padding: 0 16px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 20px; margin-bottom: 16px; }
+  label.row { display: block; margin: 0 0 14px; }
+  .label { display: block; font-weight: 600; margin-bottom: 4px; }
+  .hint { color: var(--muted); font-size: .875rem; }
+  label.row .hint { display: block; margin-top: 4px; }
+  .tasks { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tasks label { flex: 1 1 150px; border: 1px solid var(--line); border-radius: 6px; padding: 10px; cursor: pointer; }
+  .tasks input { margin-right: 6px; }
+  .tasks label:has(input:checked) { border-color: var(--accent); background: #eef3fd; }
+  input[type=number] { width: 120px; padding: 6px; font: inherit; }
+  .chips button { margin: 4px 4px 0 0; }
+  button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); padding: 10px 20px; }
+  button:disabled { opacity: .5; cursor: default; }
+  progress { width: 100%; height: 14px; }
+  .bad { color: var(--bad); } .ok { color: var(--ok); }
+  ul.fonts { padding-left: 20px; margin: 8px 0; }
+  .hidden { display: none; }
+  #log { font-size: .875rem; color: var(--muted); }
+  a.download { display: inline-block; margin-top: 8px; padding: 10px 20px; background: var(--ok); color: #fff; border-radius: 6px; text-decoration: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>雲端轉檔工具箱</h1>
+  <p class="sub">上傳影片、指定大小，雲端切段平行轉檔。燒 karaoke 特效字幕也不用開著筆電等。</p>
+
+  <form id="form">
+    <section>
+      <span class="label">要做什麼</span>
+      <div class="tasks">
+        <label><input type="radio" name="task" value="transcode" checked>一般轉檔<br><span class="hint">壓成 H.264，指定大小</span></label>
+        <label><input type="radio" name="task" value="subtitle">燒錄字幕<br><span class="hint">把 .ass 字幕燒進畫面</span></label>
+        <label><input type="radio" name="task" value="audio">只轉音訊<br><span class="hint">畫面不動，音訊轉 AAC</span></label>
+      </div>
+    </section>
+
+    <section>
+      <label class="row"><span class="label">影片</span>
+        <input type="file" id="video" accept="video/*,audio/*,.mkv" required></label>
+      <div id="subFields" class="hidden">
+        <label class="row"><span class="label">字幕（.ass）</span>
+          <input type="file" id="subtitle" accept=".ass,.ssa"></label>
+        <label class="row"><span class="label">字型（可以選很多個）</span>
+          <input type="file" id="fonts" accept=".ttf,.otf,.ttc" multiple>
+          <span class="hint">字幕用到、但沒有內嵌在字幕檔裡的字型都要上傳，不然會變成預設字型。上傳後會幫你檢查。</span></label>
+      </div>
+      <div id="sizeFields">
+        <span class="label">指定大小</span>
+        <input type="number" id="target" min="0.5" step="0.1" value="50"> MB
+        <div class="chips">
+          <button type="button" data-mb="10">Discord 10 MB</button>
+          <button type="button" data-mb="25">25 MB</button>
+          <button type="button" data-mb="50">50 MB</button>
+          <button type="button" data-mb="100">100 MB</button>
+        </div>
+      </div>
+    </section>
+
+    <button class="primary" id="submit" type="submit">上傳並開始</button>
+  </form>
+
+  <section id="status" class="hidden">
+    <span class="label" id="stateText">準備中</span>
+    <progress id="bar" max="100" value="0"></progress>
+    <div id="fontReport" class="hidden"></div>
+    <div id="actions"></div>
+    <p id="log"></p>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const STATE = {
+  created: "已建立", queued: "排隊中", splitting: "切段中", encoding: "轉檔中",
+  merging: "合併中", done: "完成", failed: "失敗",
+};
+
+function task() { return document.querySelector("input[name=task]:checked").value; }
+function syncFields() {
+  $("subFields").classList.toggle("hidden", task() !== "subtitle");
+  $("sizeFields").classList.toggle("hidden", task() === "audio");
+}
+document.querySelectorAll("input[name=task]").forEach((r) => r.addEventListener("change", syncFields));
+document.querySelectorAll("[data-mb]").forEach((b) => b.addEventListener("click", () => { $("target").value = b.dataset.mb; }));
+syncFields();
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method, headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function put(url, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded);
+    xhr.onload = () => (xhr.status < 300 ? resolve() : reject(new Error(`上傳 ${file.name} 失敗（HTTP ${xhr.status}）`)));
+    xhr.onerror = () => reject(new Error(`上傳 ${file.name} 失敗（網路錯誤）`));
+    xhr.send(file);
+  });
+}
+
+function setState(text, pct, cls = "") {
+  $("stateText").textContent = text;
+  $("stateText").className = "label " + cls;
+  if (pct != null) $("bar").value = pct;
+}
+
+$("form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const t = task();
+  const files = [];
+  const video = $("video").files[0];
+  if (!video) return alert("請選影片");
+  files.push({ file: video, role: "video" });
+  if (t === "subtitle") {
+    const sub = $("subtitle").files[0];
+    if (!sub) return alert("燒錄字幕要選 .ass 字幕");
+    files.push({ file: sub, role: "subtitle" });
+    for (const f of $("fonts").files) files.push({ file: f, role: "font" });
+  }
+  const body = { task: t, files: files.map((f) => ({ name: f.file.name, role: f.role })) };
+  if (t !== "audio") body.target_mb = parseFloat($("target").value);
+
+  $("submit").disabled = true;
+  $("status").classList.remove("hidden");
+  $("fontReport").classList.add("hidden");
+  $("actions").innerHTML = "";
+  try {
+    const job = await api("POST", "/api/jobs", body);
+    $("log").textContent = `工作編號：${job.job_id}`;
+    const total = files.reduce((s, f) => s + f.file.size, 0);
+    const done = new Array(files.length).fill(0);
+    for (let i = 0; i < files.length; i++) {
+      const up = job.uploads.find((u) => u.name === files[i].file.name);
+      await put(up.url, files[i].file, (loaded) => {
+        done[i] = loaded;
+        const sum = done.reduce((a, b) => a + b, 0);
+        setState(`上傳中 ${(sum / 1e6).toFixed(1)} / ${(total / 1e6).toFixed(1)} MB`, (sum / total) * 100);
+      });
+      done[i] = files[i].file.size;
+    }
+    if (t === "subtitle") {
+      setState("檢查字型", 100);
+      const r = await api("GET", `/api/jobs/${job.job_id}/fonts`);
+      showFonts(r);
+      if (r.missing.length) {
+        setState("有字型沒上傳", null, "bad");
+        $("actions").innerHTML = "";
+        const go = document.createElement("button");
+        go.textContent = "照樣開始（缺的字會用預設字型）";
+        go.onclick = () => { $("actions").innerHTML = ""; start(job.job_id); };
+        const again = document.createElement("button");
+        again.textContent = "重新選字型";
+        again.onclick = () => { $("submit").disabled = false; $("status").classList.add("hidden"); };
+        $("actions").append(go, " ", again);
+        return;
+      }
+    }
+    await start(job.job_id);
+  } catch (e) {
+    setState("出錯了：" + e.message, null, "bad");
+    $("submit").disabled = false;
+  }
+});
+
+function showFonts(r) {
+  const box = $("fontReport");
+  box.classList.remove("hidden");
+  box.innerHTML = `<p class="hint">字幕 ${r.dialogue_count} 行，用到 ${r.fonts.length} 個字型：</p>`;
+  const ul = document.createElement("ul");
+  ul.className = "fonts";
+  for (const f of r.fonts) {
+    const li = document.createElement("li");
+    li.className = f.found ? "ok" : "bad";
+    li.textContent = `${f.found ? "✓" : "✗ 缺少"}　${f.name}（${f.lines} 行）`;
+    ul.append(li);
+  }
+  box.append(ul);
+}
+
+async function start(jobId) {
+  try {
+    await api("POST", `/api/jobs/${jobId}/start`);
+    poll(jobId);
+  } catch (e) {
+    setState("出錯了：" + e.message, null, "bad");
+    $("submit").disabled = false;
+  }
+}
+
+async function poll(jobId) {
+  const t0 = Date.now();
+  for (;;) {
+    let j;
+    try { j = await api("GET", `/api/jobs/${jobId}`); }
+    catch (e) { $("log").textContent = "暫時連不上伺服器，繼續重試……"; await sleep(5000); continue; }
+    const secs = Math.round((Date.now() - t0) / 1000);
+    let text = STATE[j.status] || j.status, pct = 0;
+    if (j.status === "encoding" && j.segments_total) {
+      if (j.phase === "probe") {
+        text = `分析畫面複雜度 ${j.probe_done} / ${j.segments_total} 段`;
+        pct = (j.probe_done / j.segments_total) * 30;
+      } else {
+        text = `轉檔中 ${j.segments_done} / ${j.segments_total} 段`;
+        pct = 30 + (j.segments_done / j.segments_total) * 65;
+      }
+    } else if (j.status === "merging") pct = 97;
+    $("log").textContent = `工作編號：${jobId}　已經過 ${secs} 秒`;
+    if (j.status === "done") {
+      setState(`完成！${(j.output_bytes / 1e6).toFixed(2)} MB`, 100, "ok");
+      const a = document.createElement("a");
+      a.className = "download"; a.href = j.download_url; a.textContent = "下載";
+      $("actions").replaceChildren(a, document.createElement("br"),
+        Object.assign(document.createElement("span"), { className: "hint", textContent: "下載連結 1 小時內有效，檔案保留 7 天。" }));
+      $("submit").disabled = false;
+      return;
+    }
+    if (j.status === "failed") {
+      setState("失敗：" + (j.error || "不明原因"), null, "bad");
+      $("submit").disabled = false;
+      return;
+    }
+    setState(text, pct);
+    await sleep(3000);
+  }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+</script>
+</body>
+</html>

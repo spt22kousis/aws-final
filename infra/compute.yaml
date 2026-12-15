@@ -1,0 +1,481 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  tc-compute - VPC (2 AZ, public/private, 2 NAT), S3/DynamoDB gateway endpoints, ALB,
+  control Auto Scaling Group (1), worker Auto Scaling Group (0-7, scales on SQS backlog), dashboard.
+  Needs the tc-storage stack first. Delete this stack at the end of every day (NAT and ALB cost money per hour).
+
+Parameters:
+  UbuntuAmi:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+    Description: Ubuntu 24.04. If Learner Lab cannot read this parameter, change the type to AWS::EC2::Image::Id and paste an AMI ID.
+  InstanceType:
+    Type: String
+    Default: c5.large
+    AllowedValues: [c5.large, m5.large, t3.large]
+  Preset:
+    Type: String
+    Default: medium
+    AllowedValues: [ultrafast, superfast, veryfast, faster, fast, medium, slow]
+    Description: x264 preset for the final encode
+  RepoUrl:
+    Type: String
+    Default: https://github.com/spt22kousis/aws-final.git
+  GitRef:
+    Type: String
+    Default: main
+    Description: Branch or tag the machines clone at boot
+
+Resources:
+  # ---------------- 網路 ----------------
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: tc-vpc }]
+
+  Igw:
+    Type: AWS::EC2::InternetGateway
+  IgwAttach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref Igw
+
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.0.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: tc-public-a }]
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: tc-public-b }]
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.10.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags: [{ Key: Name, Value: tc-private-a }]
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.11.0/24
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      Tags: [{ Key: Name, Value: tc-private-b }]
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: tc-public }]
+  PublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: IgwAttach
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Igw
+  PublicAssocA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetA
+      RouteTableId: !Ref PublicRouteTable
+  PublicAssocB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetB
+      RouteTableId: !Ref PublicRouteTable
+
+  # 每個 AZ 一個 NAT，private subnet 走同 AZ 的 NAT：AZ-a 壞掉不會讓 AZ-b 出不去
+  NatEipA:
+    Type: AWS::EC2::EIP
+    DependsOn: IgwAttach
+    Properties:
+      Domain: vpc
+  NatEipB:
+    Type: AWS::EC2::EIP
+    DependsOn: IgwAttach
+    Properties:
+      Domain: vpc
+  NatA:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatEipA.AllocationId
+      SubnetId: !Ref PublicSubnetA
+      Tags: [{ Key: Name, Value: tc-nat-a }]
+  NatB:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatEipB.AllocationId
+      SubnetId: !Ref PublicSubnetB
+      Tags: [{ Key: Name, Value: tc-nat-b }]
+
+  PrivateRouteTableA:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: tc-private-a }]
+  PrivateRouteA:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTableA
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatA
+  PrivateAssocA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetA
+      RouteTableId: !Ref PrivateRouteTableA
+  PrivateRouteTableB:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: tc-private-b }]
+  PrivateRouteB:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTableB
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatB
+  PrivateAssocB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetB
+      RouteTableId: !Ref PrivateRouteTableB
+
+  # S3、DynamoDB 走 gateway endpoint：不收費，影片流量也不用付 NAT 每 GB 的處理費
+  S3Endpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.s3
+      RouteTableIds: [!Ref PrivateRouteTableA, !Ref PrivateRouteTableB]
+  DynamoEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.dynamodb
+      RouteTableIds: [!Ref PrivateRouteTableA, !Ref PrivateRouteTableB]
+
+  # ---------------- Security group ----------------
+  AlbSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: tc ALB - HTTP from the internet
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+      Tags: [{ Key: Name, Value: tc-alb }]
+  ControlSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: tc control - API port from the ALB only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          SourceSecurityGroupId: !Ref AlbSG
+      Tags: [{ Key: Name, Value: tc-control }]
+  WorkerSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: tc worker - no inbound, pulls work from SQS
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: tc-worker }]
+
+  # ---------------- ALB ----------------
+  Alb:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    DependsOn: IgwAttach
+    Properties:
+      Scheme: internet-facing
+      Subnets: [!Ref PublicSubnetA, !Ref PublicSubnetB]
+      SecurityGroups: [!Ref AlbSG]
+  ApiTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref Vpc
+      Port: 8000
+      Protocol: HTTP
+      TargetType: instance
+      HealthCheckPath: /api/health
+      HealthCheckIntervalSeconds: 10
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: "10"
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Alb
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref ApiTargetGroup
+
+  # ---------------- 機器 ----------------
+  WorkerLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref UbuntuAmi
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile:
+          Name: LabInstanceProfile
+        SecurityGroupIds: [!Ref WorkerSG]
+        BlockDeviceMappings:
+          - DeviceName: /dev/sda1
+            Ebs:
+              VolumeSize: 30
+              VolumeType: gp3
+        TagSpecifications:
+          - ResourceType: instance
+            Tags: [{ Key: Name, Value: tc-worker }]
+        UserData:
+          Fn::Base64: !Sub
+            - |
+              #!/bin/bash
+              set -eux
+              cat > /etc/transcode.env <<EOF
+              IN_BUCKET=${InBucket}
+              OUT_BUCKET=${OutBucket}
+              JOBS_TABLE=${JobsTable}
+              SEG_QUEUE_URL=${SegQueueUrl}
+              AWS_DEFAULT_REGION=${AWS::Region}
+              PYTHONPATH=/opt/fftoolbox
+              PRESET=${Preset}
+              EOF
+              git clone --branch ${GitRef} --depth 1 ${RepoUrl} /opt/app
+              bash /opt/app/deploy/bootstrap.sh worker
+            - InBucket: !ImportValue tc-in-bucket
+              OutBucket: !ImportValue tc-out-bucket
+              JobsTable: !ImportValue tc-jobs-table
+              SegQueueUrl: !ImportValue tc-seg-queue-url
+
+  ControlLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref UbuntuAmi
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile:
+          Name: LabInstanceProfile
+        SecurityGroupIds: [!Ref ControlSG]
+        BlockDeviceMappings:
+          - DeviceName: /dev/sda1
+            Ebs:
+              VolumeSize: 30
+              VolumeType: gp3
+        TagSpecifications:
+          - ResourceType: instance
+            Tags: [{ Key: Name, Value: tc-control }]
+        UserData:
+          Fn::Base64: !Sub
+            - |
+              #!/bin/bash
+              set -eux
+              cat > /etc/transcode.env <<EOF
+              IN_BUCKET=${InBucket}
+              OUT_BUCKET=${OutBucket}
+              JOBS_TABLE=${JobsTable}
+              SEG_QUEUE_URL=${SegQueueUrl}
+              AWS_DEFAULT_REGION=${AWS::Region}
+              PYTHONPATH=/opt/fftoolbox
+              PRESET=${Preset}
+              EOF
+              git clone --branch ${GitRef} --depth 1 ${RepoUrl} /opt/app
+              bash /opt/app/deploy/bootstrap.sh control
+            - InBucket: !ImportValue tc-in-bucket
+              OutBucket: !ImportValue tc-out-bucket
+              JobsTable: !ImportValue tc-jobs-table
+              SegQueueUrl: !ImportValue tc-seg-queue-url
+
+  ControlGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn: [PrivateRouteA, PrivateRouteB, PrivateAssocA, PrivateAssocB, S3Endpoint, DynamoEndpoint]
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref ControlLaunchTemplate
+        Version: !GetAtt ControlLaunchTemplate.LatestVersionNumber
+      VPCZoneIdentifier: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+      MinSize: "1"
+      MaxSize: "1"
+      DesiredCapacity: "1"
+      TargetGroupARNs: [!Ref ApiTargetGroup]
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 420     # 開機加安裝 ffmpeg、uv 大約 3 到 5 分鐘
+      MetricsCollection:
+        - Granularity: 1Minute
+      Tags:
+        - Key: Name
+          Value: tc-control
+          PropagateAtLaunch: true
+
+  WorkerGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn: [PrivateRouteA, PrivateRouteB, PrivateAssocA, PrivateAssocB, S3Endpoint, DynamoEndpoint]
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref WorkerLaunchTemplate
+        Version: !GetAtt WorkerLaunchTemplate.LatestVersionNumber
+      VPCZoneIdentifier: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+      MinSize: "0"
+      MaxSize: "7"                    # Learner Lab 最多 9 台 EC2：worker 7 + 控制機 1 + 換機器的重疊 1。不要改大
+      HealthCheckType: EC2
+      HealthCheckGracePeriod: 300
+      MetricsCollection:              # 實驗 1 要匯出 GroupInServiceInstances
+        - Granularity: 1Minute
+      Tags:
+        - Key: Name
+          Value: tc-worker
+          PropagateAtLaunch: true
+
+  # ---------------- 依佇列長度擴展 ----------------
+  ScaleOutPolicy:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref WorkerGroup
+      PolicyType: StepScaling
+      AdjustmentType: ChangeInCapacity
+      EstimatedInstanceWarmup: 240
+      StepAdjustments:                # 下界、上界是「超過門檻（1 段）多少」
+        - MetricIntervalLowerBound: 0
+          MetricIntervalUpperBound: 10
+          ScalingAdjustment: 1
+        - MetricIntervalLowerBound: 10
+          MetricIntervalUpperBound: 30
+          ScalingAdjustment: 2
+        - MetricIntervalLowerBound: 30
+          ScalingAdjustment: 4
+  BacklogAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-backlog
+      AlarmDescription: Segments are waiting in the queue - add workers
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !ImportValue tc-seg-queue-name
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref ScaleOutPolicy]
+
+  ScaleInPolicy:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref WorkerGroup
+      PolicyType: StepScaling
+      AdjustmentType: ExactCapacity
+      StepAdjustments:
+        - MetricIntervalUpperBound: 0
+          ScalingAdjustment: 0
+  IdleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-idle
+      AlarmDescription: Queue empty and nothing in flight for 5 minutes - set workers to 0
+      EvaluationPeriods: 5
+      Threshold: 0
+      ComparisonOperator: LessThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      Metrics:
+        - Id: v
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/SQS
+              MetricName: ApproximateNumberOfMessagesVisible
+              Dimensions:
+                - Name: QueueName
+                  Value: !ImportValue tc-seg-queue-name
+            Period: 60
+            Stat: Maximum
+        - Id: f
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/SQS
+              MetricName: ApproximateNumberOfMessagesNotVisible
+              Dimensions:
+                - Name: QueueName
+                  Value: !ImportValue tc-seg-queue-name
+            Period: 60
+            Stat: Maximum
+        - Id: total
+          Expression: v + f
+          Label: waiting plus in-flight segments
+          ReturnData: true
+      AlarmActions: [!Ref ScaleInPolicy]
+
+  # ---------------- CloudWatch 儀表板 ----------------
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: tc
+      DashboardBody: !Sub
+        - |
+          {
+            "widgets": [
+              {"type": "metric", "x": 0, "y": 0, "width": 12, "height": 6, "properties": {
+                "title": "Queue: waiting / in flight segments", "region": "${AWS::Region}", "period": 60, "stat": "Maximum", "view": "timeSeries",
+                "metrics": [["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${Queue}"],
+                            ["AWS/SQS", "ApproximateNumberOfMessagesNotVisible", "QueueName", "${Queue}"]]}},
+              {"type": "metric", "x": 12, "y": 0, "width": 12, "height": 6, "properties": {
+                "title": "Workers in service", "region": "${AWS::Region}", "period": 60, "stat": "Maximum", "view": "timeSeries",
+                "metrics": [["AWS/AutoScaling", "GroupInServiceInstances", "AutoScalingGroupName", "${WorkerGroup}"],
+                            ["AWS/AutoScaling", "GroupDesiredCapacity", "AutoScalingGroupName", "${WorkerGroup}"]]}},
+              {"type": "metric", "x": 0, "y": 6, "width": 12, "height": 6, "properties": {
+                "title": "Worker CPU %", "region": "${AWS::Region}", "period": 60, "stat": "Average", "view": "timeSeries",
+                "metrics": [["AWS/EC2", "CPUUtilization", "AutoScalingGroupName", "${WorkerGroup}"]]}},
+              {"type": "metric", "x": 12, "y": 6, "width": 12, "height": 6, "properties": {
+                "title": "Seconds per segment (by kind)", "region": "${AWS::Region}", "period": 60, "stat": "Average", "view": "timeSeries",
+                "metrics": [["tc", "SegmentSeconds", "Kind", "probe"], ["tc", "SegmentSeconds", "Kind", "encode"], ["tc", "SegmentSeconds", "Kind", "audio"]]}},
+              {"type": "metric", "x": 0, "y": 12, "width": 12, "height": 6, "properties": {
+                "title": "Failed segments (dead-letter queue)", "region": "${AWS::Region}", "period": 60, "stat": "Maximum", "view": "timeSeries",
+                "metrics": [["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${Dlq}"]]}},
+              {"type": "metric", "x": 12, "y": 12, "width": 12, "height": 6, "properties": {
+                "title": "API: healthy control machines", "region": "${AWS::Region}", "period": 60, "stat": "Minimum", "view": "timeSeries",
+                "metrics": [["AWS/ApplicationELB", "HealthyHostCount", "TargetGroup", "${TargetGroupName}", "LoadBalancer", "${AlbName}"]]}}
+            ]
+          }
+        - Queue: !ImportValue tc-seg-queue-name
+          Dlq: !ImportValue tc-seg-dlq-name
+          TargetGroupName: !GetAtt ApiTargetGroup.TargetGroupFullName
+          AlbName: !GetAtt Alb.LoadBalancerFullName
+
+Outputs:
+  ApiUrl:
+    Description: Open this in a browser; also the --api for scripts/loadtest.py
+    Value: !Sub http://${Alb.DNSName}
+  WorkerGroupName:
+    Value: !Ref WorkerGroup
+  ControlGroupName:
+    Value: !Ref ControlGroup
+  DashboardUrl:
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=tc

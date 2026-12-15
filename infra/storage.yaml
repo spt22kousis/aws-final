@@ -1,0 +1,81 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  tc-storage - S3 (input/output), DynamoDB (jobs), SQS (segments + dead-letter queue).
+  Keep this stack; delete tc-compute every day instead. Empty both buckets before deleting this stack.
+
+Resources:
+  InBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-1d
+            Status: Enabled
+            ExpirationInDays: 1
+      CorsConfiguration:            # 瀏覽器用預先簽名網址直接 PUT 到 S3
+        CorsRules:
+          - AllowedMethods: [PUT]
+            AllowedOrigins: ["*"]
+            AllowedHeaders: ["*"]
+            MaxAge: 3000
+
+  OutBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-7d
+            Status: Enabled
+            ExpirationInDays: 7
+
+  JobsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: job_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: job_id
+          KeyType: HASH
+
+  SegDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+
+  SegQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 180        # worker 轉檔時每分鐘延長一次
+      ReceiveMessageWaitTimeSeconds: 20
+      MessageRetentionPeriod: 86400
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt SegDLQ.Arn
+        maxReceiveCount: 3
+
+Outputs:
+  InBucket:
+    Value: !Ref InBucket
+    Export:
+      Name: tc-in-bucket
+  OutBucket:
+    Value: !Ref OutBucket
+    Export:
+      Name: tc-out-bucket
+  JobsTable:
+    Value: !Ref JobsTable
+    Export:
+      Name: tc-jobs-table
+  SegQueueUrl:
+    Value: !Ref SegQueue
+    Export:
+      Name: tc-seg-queue-url
+  SegQueueName:
+    Value: !GetAtt SegQueue.QueueName
+    Export:
+      Name: tc-seg-queue-name
+  SegDLQName:
+    Value: !GetAtt SegDLQ.QueueName
+    Export:
+      Name: tc-seg-dlq-name
