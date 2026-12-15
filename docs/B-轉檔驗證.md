@@ -1,0 +1,162 @@
+# B 的手冊：轉檔驗證
+
+> 你負責：在 EC2 上量單機時間、決定 preset 和段長；在雲端上檢查轉出來的東西對不對（段落交界、字幕、大小誤差、音畫同步）；實驗 3 和 VMAF；調 alpha 和 overhead；簡報講演算法；最後把影片接起來。
+>
+> 程式是 AI 寫的。你不用寫程式，但要看得懂它在做什麼，簡報和報告要講得出來。第 1 節是整理。
+
+## 目錄
+
+1. [程式在做什麼](#1-程式在做什麼)
+2. [12/16–12/17：量單機時間](#2-1216121-7量單機時間)
+3. [在雲端上要檢查什麼](#3-在雲端上要檢查什麼)
+4. [可以調的參數](#4-可以調的參數)
+5. [實驗 3](#5-實驗-3)
+6. [VMAF](#6-vmaf)
+7. [最後把影片接起來](#7-最後把影片接起來)
+8. [看到奇怪結果時](#8-看到奇怪結果時)
+
+## 1. 程式在做什麼
+
+| 檔案 | 在哪台跑 | 做什麼 |
+| --- | --- | --- |
+| [app/api.py](../app/api.py) | 控制機 | 網頁和 API：建立工作、給預先簽名的上傳網址、開始、查進度、檢查字型 |
+| [app/control.py](../app/control.py) | 控制機 | 每 5 秒掃一次 DynamoDB，把每個工作往下推一步：切段 → 送量複雜度的訊息 → 全部量完就分配位元 → 送正式轉檔的訊息 → 全部轉完就合併 |
+| [app/worker.py](../app/worker.py) | worker | 從 SQS 拿一段：量複雜度（記下大小）、正式轉檔（兩階段）、或只轉音訊。轉檔時每分鐘延長訊息的隱藏時間，成功才刪訊息 |
+| [app/encode.py](../app/encode.py) | 兩邊都用 | 所有 ffmpeg 指令和位元分配的算式 |
+| [app/common.py](../app/common.py) | 兩邊都用 | 環境變數、AWS 連線、S3 路徑規則 |
+
+**一支影片的流程**（對應 README 第二、三節）：
+
+1. **切段**（控制機，`encode.split`）：音訊抽出來轉一次 AAC；影片依關鍵影格切成約 10 秒一段，不重新編碼。`segs.csv` 記下每段在原片的起點。
+2. **量複雜度**（worker，`encode.probe_size`）：每段用 `ultrafast`、`crf 23` 轉一次，記下大小。燒字幕的工作這一步不燒字幕（太慢）。
+3. **分配位元**（控制機，`encode.allocate`）：可用位元 = 目標大小 × 8 × (1 − overhead) − 音訊位元。每段分到的位元和「量出來的大小的 alpha 次方」成正比，再除以段長得到位元率。
+4. **正式轉檔**（worker，`encode.encode_segment`）：每段用分到的位元率做兩階段編碼。每段的 profile、level、pix_fmt 都一樣，合併時才能直接複製。燒字幕的話，先 `setpts=PTS+起點/TB` 把時間加回原片的時間、燒字幕、再 `setpts=PTS-STARTPTS` 改回從 0 開始。
+5. **合併**（控制機，`encode.merge`）：concat 直接複製，放回音訊，上傳成品。
+
+**從 fftoolbox 拿的**：字幕不是 UTF-8 時轉成 UTF-8（`subtitle_for_ffmpeg`）、`subtitles` 濾鏡的路徑跳脫（`subtitles_filter`）、字型檢查（`check_fonts`）。沒拿 `build_command`，因為它是 CRF 品質模式，壓不到指定大小。
+
+**本機測試**（[tests/](../tests/)）有測：複雜的段分到比較多位元、合併後長度對、大小在目標附近、字幕在原片 2.5–3.5 秒的位置燒對（切成 2 秒一段時，沒加回起點的話字幕會不見）、同一段被送兩次結果一樣、控制機切到一半掛掉新控制機能接手。
+
+## 2. 12/16–12/17：量單機時間
+
+照 [docs/EC2實測步驟.md](EC2實測步驟.md) 開一台 c5.large，跑 [scripts/bench.sh](../scripts/bench.sh)。要得到：
+
+| 要知道的 | 給誰用 |
+| --- | --- |
+| 單機整支兩階段轉 1 分鐘 1080p 要多久（medium、veryfast 各一次） | 決定 preset；實驗 3(a) 的單機基準 |
+| 一段 10 秒轉多久 | 估實驗 1 的時間，給 C 決定工作量 |
+| 切段、合併各多久 | 報告講 Amdahl 定律時用 |
+
+量完在群組講：用哪個 preset、單台轉 10 支 1 分鐘要多久。preset 是建 `tc-compute` 時的參數（`Preset`），A 建 stack 時填。
+
+## 3. 在雲端上要檢查什麼
+
+A 的環境通了之後（[A 的手冊](A-雲端部署.md)第 4 節），用網頁或壓測腳本轉幾支，**下載成品回筆電**檢查。
+
+**① 段落交界有沒有跳格或花屏**：交界在每段的起點。在控制機上用 [scripts/show_job.py](../scripts/show_job.py) 查：
+
+```bash
+sudo -i
+/opt/app/.venv/bin/python /opt/app/scripts/show_job.py <job_id>
+```
+
+會印出每段的起點、長度、量出來的複雜度、分到的位元率，以及成品大小和誤差。
+
+在筆電上，交界前後各截幾格看（這是解碼，不會吃很多 CPU）：
+
+```powershell
+ffmpeg -ss 39.5 -i out.mp4 -frames:v 30 -q:v 2 frame_%02d.jpg
+```
+
+**② 燒字幕的交界**：用自己做的或授權沒問題的 karaoke 字幕，**不能用 snooze 或 Project DIVA**。找一句歌詞剛好跨過段落交界的地方，截圖看字幕有沒有閃一下、跳一下或錯開。
+
+**③ 大小誤差**：壓測腳本的 `jobs.csv` 有 `size_error_pct`，控制機 log 也會印「和目標差 x%」。正常應該在 ±3% 內。
+
+**④ 音畫同步**：拿有明顯聲音和畫面對應的片段（拍手、敲擊），播成品看最後一段有沒有慢慢跑掉。
+
+有問題就截圖加上 job_id 貼到群組。
+
+## 4. 可以調的參數
+
+| 參數 | 預設 | 怎麼改 | 影響 |
+| --- | --- | --- | --- |
+| `Preset` | medium | 建 `tc-compute` 時的參數；或改控制機和 worker 的 `/etc/transcode.env` 裡的 `PRESET` 再重啟 | 速度和畫質 |
+| 段長 | 10 秒 | 每支工作可以指定：壓測腳本 `--segment-seconds 5`；全部預設在 `/etc/transcode.env` 加 `SEGMENT_SECONDS=5` 再重啟 `control` | 實驗 3(b) |
+| alpha | 1.0 | 每支工作可以指定：壓測腳本 `--alpha 0.75`；全部預設在控制機 `/etc/transcode.env` 加 `ALPHA=0.75` | 實驗 3(a)。0 = 平均分配，越大越偏向複雜的段 |
+| overhead | 0.015 | 控制機 `/etc/transcode.env` 加 `OVERHEAD=0.02` 再 `systemctl restart control` | 成品一直超過目標就調大，一直不到就調小 |
+| 分配方法 | complexity | 壓測腳本 `--method uniform` | 實驗 3(a) 的平均分配對照組 |
+| 音訊位元率 | 128k | `/etc/transcode.env` 加 `AUDIO_KBPS=160` | |
+
+改 `/etc/transcode.env` 只影響那一台機器，而且新開的 worker 不會有（它們用範本裡的設定）。所以 **alpha、段長、方法盡量用壓測腳本的參數指定**，不要改機器上的檔案。
+
+## 5. 實驗 3
+
+素材：Blender 開放電影（Big Buck Bunny、Sintel、Tears of Steel，CC 授權），各剪 1 分鐘 1080p，挑三種：**靜態多的**、**動作多的**、**混合的**。剪法見 [EC2實測步驟](EC2實測步驟.md)。把三支放到控制機的 `~/videos/`。
+
+所有實驗都在控制機跑壓測腳本（`sudo -i; cd /opt/app` 之後）。**worker 台數固定**（例如 4 台，Min=Max=Desired=4，方法見 [C 的手冊](C-文件與實驗.md)第 6 節），結果才能比。
+
+**(a) 三種位元分配方法**
+
+```bash
+for v in static action mixed; do
+  python3 scripts/loadtest.py --api http://localhost:8000 --video ~/videos/$v.mp4 --jobs 1 --target-mb 20 \
+    --method uniform --label "uniform-$v" --out ~/runs/3a/uniform-$v
+  for a in 0.5 0.75 1.0; do
+    python3 scripts/loadtest.py --api http://localhost:8000 --video ~/videos/$v.mp4 --jobs 1 --target-mb 20 \
+      --alpha $a --label "complexity-a$a-$v" --out ~/runs/3a/c$a-$v
+  done
+done
+```
+
+單機整支兩階段（基準）：在另一台 c5.large（不要在控制機上，會拖慢它）照 [EC2實測步驟](EC2實測步驟.md) 跑兩階段，位元率 = (20 × 8,000,000 × 0.985 − 音訊位元) ÷ 片長秒數。
+
+每一支成品都下載下來跑 VMAF（第 6 節）。成品在 `OUT_BUCKET` 的 `jobs/<job_id>/`，`job_id` 在 `jobs.csv`：
+
+```bash
+set -a; . /etc/transcode.env; set +a
+aws s3 cp "s3://$OUT_BUCKET/jobs/<job_id>/" ~/outputs/<label>/ --recursive
+```
+
+表格：影片 × 方法 → 大小誤差、VMAF 平均、VMAF 最差 5%、時間。圖：並排長條圖、VMAF 對時間的散佈圖；同一個動作場景三種方法的截圖並排（讓看不懂 VMAF 的人也看得出差別）。
+
+**(b) 段長**：同一支影片、同樣台數，`--segment-seconds` 用 5、10、30、60 各跑一次。量總時間和 VMAF。注意：切段只能在關鍵影格切，原片關鍵影格間隔比段長還長的話，段會比指定的長。先用 `ffprobe -select_streams v -skip_frame nokey -show_entries frame=pts_time -of csv=p=0 in.mp4` 看關鍵影格間隔；太長就先統一重新編碼一次（`-g` 設成 fps × 2）再做這個實驗。
+
+**(d) 燒字幕的加速比**：`--task subtitle --subtitle x.ass --font x.ttf`，worker 固定 1 到 7 台各跑一次，和一般轉檔的加速比畫在同一張圖上（一般轉檔的數字用 C 的實驗 1）。
+
+**(c) 機型比較**是選配，時間不夠就砍。
+
+## 6. VMAF
+
+用 [scripts/vmaf.py](../scripts/vmaf.py)。先確認 ffmpeg 有 libvmaf：`ffmpeg -hide_banner -filters | grep vmaf`。Ubuntu 的 ffmpeg 沒有的話，下載 BtbN 的靜態版（GitHub `BtbN/FFmpeg-Builds` 的 release，`ffmpeg-master-latest-linux64-gpl.tar.xz`），解壓縮後用 `--ffmpeg` 指定路徑。
+
+```bash
+python3 scripts/vmaf.py ~/outputs/uniform-action/action_enc.mp4 ~/videos/action.mp4 \
+  --target-mb 20 --label uniform-action --csv ~/runs/vmaf.csv
+```
+
+- VMAF 很吃 CPU，**不要在控制機或正在做實驗的 worker 上跑**。用單機基準那台 c5.large 跑。
+- 輸出 `vmaf_mean`（平均）和 `vmaf_p5`（最差 5%）。依複雜度分配要贏的是最差 5%：動作場景不會糊掉。
+- 燒字幕的成品不要拿來比（字幕會被當成失真），3(d) 只比速度。
+
+## 7. 最後把影片接起來
+
+12/22 錄完簡報（Google Meet 錄影）和 demo 之後，兩段的解析度、幀率、音訊取樣率多半不同，重新編碼成同樣規格再接。在筆電上用 QSV，不會吃滿 CPU：
+
+```powershell
+ffmpeg -i talk.mp4 -i demo.mp4 -filter_complex `
+  "[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30,format=nv12[v0];[0:a]aresample=48000[a0];[1:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30,format=nv12[v1];[1:a]aresample=48000[a1];[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]" `
+  -map "[v]" -map "[a]" -c:v h264_qsv -global_quality 22 -c:a aac -b:a 192k final.mp4
+```
+
+接好後檢查總長度（`ffprobe -v error -show_entries format=duration -of csv=p=0 final.mp4`），大約 900 秒，交給 C 上傳。
+
+## 8. 看到奇怪結果時
+
+| 狀況 | 可能的原因 |
+| --- | --- |
+| 成品比目標小很多（例如 −30%） | 素材太簡單、分到的位元率太高，畫面已經用不完（x264 的量化參數到底了）。在筆電用 320x240 的小測試片就會這樣；1080p 實片應該不會。真的遇到就記下來，報告可以討論 |
+| 成品一直比目標大 | overhead 太小，調大 |
+| 某一段特別糊 | 看 `bitrates`，那段是不是被分到很少。alpha 太大的話，簡單的段會被分得太少 |
+| 交界處跳格、花屏 | 截圖和 job_id 貼回來 |
+| 字幕在交界處閃一下 | 截圖和 job_id 貼回來 |
+| 工作 `failed`，錯誤說「指定大小太小」 | 目標大小連音訊都放不下，換大一點的目標 |

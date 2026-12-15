@@ -8,6 +8,18 @@
 
 | 檔案 | 內容 |
 | --- | --- |
+| [docs/A-雲端部署.md](docs/A-雲端部署.md) | A 的手冊：建 stack、確認每一段有通、回報錯誤、自動擴展、實驗 2、每天收工 |
+| [docs/B-轉檔驗證.md](docs/B-轉檔驗證.md) | B 的手冊：程式在做什麼、EC2 上要檢查什麼、可以調的參數、實驗 3、VMAF、接影片 |
+| [docs/C-文件與實驗.md](docs/C-文件與實驗.md) | C 的手冊：建環境、跑實驗 1、成本表、畫圖、報告、交件，指令都能直接貼 |
+| [app/](app/) | 程式：`api.py`（API 和網頁）、`control.py`（切段、分配、合併）、`worker.py`（轉檔）、`encode.py`（ffmpeg 指令和位元分配）、`common.py`（共用設定） |
+| [infra/](infra/) | CloudFormation 範本：`storage.yaml`（S3、DynamoDB、SQS）、`compute.yaml`（VPC、NAT、ALB、兩個 Auto Scaling Group、儀表板） |
+| [deploy/](deploy/) | 機器開機時的安裝腳本和 systemd 設定 |
+| [tests/](tests/) | 本機測試：`uv run pytest`（用 moto 模擬 AWS，ffmpeg 轉 320x240 的小測試片） |
+| [scripts/loadtest.py](scripts/loadtest.py) | 壓測腳本：一次送很多支工作、記下每支花多久，實驗 1、3 用；用法寫在檔案開頭 |
+| [scripts/export_metrics.sh](scripts/export_metrics.sh) | 匯出 CloudWatch 的佇列長度和 worker 台數，實驗 1(b) 用 |
+| [scripts/vmaf.py](scripts/vmaf.py) | 成品和原片比 VMAF（平均和最差 5%），實驗 3 用 |
+| [scripts/show_job.py](scripts/show_job.py) | 在雲端機器上印出一個工作的段落起點、複雜度、位元率、大小誤差 |
+| [scripts/devstack.py](scripts/devstack.py) | 在筆電上跑一整套假的雲端（moto），改完程式在瀏覽器裡試 |
 | [docs/EC2實測步驟.md](docs/EC2實測步驟.md) | 在 c5.large 上量單機轉檔和切段時間 |
 | [scripts/bench.sh](scripts/bench.sh) | 上面用的計時腳本 |
 | [docs/提案簡報草稿.md](docs/提案簡報草稿.md) | 轉檔題目的提案簡報草稿（中文；期末投影片要用英文另外做） |
@@ -91,9 +103,9 @@
 
 **從 fftoolbox 拿什麼、不拿什麼**
 
-- 直接拿：`job.py`（組 ffmpeg 指令、判斷串流要複製還是重新編碼、解析進度）、`ass_fonts.py` 的 ASS 解析和字型檢查、`probe.py`。這些模組不依賴 Qt，worker 可以直接 import。
-- 不拿：Qt 介面、NVENC／QSV／AMF 偵測和相容版 ffmpeg（EC2 沒有 GPU，只會用到 libx264）、預覽截圖、預設檔匯入匯出。
-- 要改：`ass_fonts.py` 只找 Windows 的字型資料夾和登錄檔，在 Linux worker 上會把字型全判成缺少。改成只看使用者上傳的字型資料夾和 ASS 內嵌字型。
+- 直接拿：`ass_fonts.py` 的 ASS 解析和字型檢查（`check_fonts`）、`job.py` 的字幕處理（非 UTF-8 的 ASS 轉成 UTF-8、`subtitles` 濾鏡的路徑跳脫）、`probe.py`、進度解析。這些模組不依賴 Qt，worker 可以直接 import。
+- 不拿：`job.py` 的 `build_command`。它組的是 CRF 品質模式，沒有指定位元率和兩階段編碼，指定大小要自己組指令。也不拿 Qt 介面、NVENC／QSV／AMF 偵測和相容版 ffmpeg（EC2 沒有 GPU，只會用到 libx264）、預覽截圖、預設檔匯入匯出。
+- 不用改：`ass_fonts.py` 在 Linux 上找不到 Windows 的字型資料夾和登錄檔，會直接跳過，系統字型清單是空的。剛好就是我們要的：只看使用者上傳的字型和 ASS 內嵌字型。（12/15 讀程式確認，還沒在 EC2 上實際跑過。）
 - 報告和簡報要講清楚：哪些是 fftoolbox 原本就有的，哪些是這次在雲端新做的（切段平行、指定大小、字幕時間軸、Auto Scaling）。原創性看的是新做的部分。
 
 ### 為什麼選這題
@@ -174,6 +186,96 @@
 - 切段時加上 `-segment_list segs.csv`，記下每段在原片的起點。SQS 訊息裡帶著任務類型、段落起點、字幕和字型在 S3 的位置。
 - 只轉音訊的工作不切段：控制機直接丟一則訊息，一台 worker 做完整支。
 
+### API（網頁和壓測腳本共用）
+
+網頁和 [scripts/loadtest.py](scripts/loadtest.py) 都照這個介面呼叫控制機，A 實作 API 時照這個做，要改的話連腳本一起改。全部用 JSON，時間都是 Unix 秒數（小數）。
+
+| 方法和路徑 | 送什麼 | 回什麼 |
+| --- | --- | --- |
+| `POST /api/jobs` | `{"task": "transcode" \| "subtitle" \| "audio", "target_mb": 50, "method": "complexity" \| "uniform", "files": [{"name": "a.mp4", "role": "video"}, {"name": "a.ass", "role": "subtitle"}, {"name": "x.ttf", "role": "font"}]}` | `{"job_id": "…", "uploads": [{"name": "a.mp4", "url": "預先簽名的 PUT 網址"}, …]}` |
+| 對每個 `url` 發 `PUT`，內容是檔案本身 | | S3 回 200 |
+| `POST /api/jobs/{job_id}/start` | 不用帶內容 | `{"job_id": "…", "status": "queued"}`；這時才開始切段 |
+| `GET /api/jobs/{job_id}/fonts` | 字幕和字型上傳完後呼叫 | `{"fonts": [{"name": "…", "lines": 120, "found": true}, …]}`，網頁用來提醒缺字型 |
+| `GET /api/jobs/{job_id}` | | `{"job_id", "status", "segments_total", "segments_done", "created_at", "started_at", "finished_at", "output_bytes", "download_url", "error"}`；還沒有的值給 `null` |
+
+- `status` 只會是 `created`、`queued`、`splitting`、`encoding`、`merging`、`done`、`failed` 其中一個，和容錯那節的階段對應。
+- 建立和開始分成兩步：壓測時先把所有影片傳完，再一起按開始，量到的時間才不會混進上傳時間。
+- 產生預先簽名的 PUT 網址時不要指定 `ContentType`，不然腳本和瀏覽器送的 Content-Type 對不上，S3 會回 403。
+- `task` 是 `audio` 時 `target_mb` 可以給 `null`（照音訊的預設位元率）。
+- `POST /api/jobs` 另外可以帶 `segment_seconds`（段長，實驗 3(b)）和 `alpha`（依複雜度分配的指數，實驗 3(a)），沒帶就用伺服器的預設值（10 秒、1.0）。
+- `GET /api/jobs/{job_id}` 另外回傳 `phase`（`probe` 或 `encode`）和 `probe_done`（量完複雜度的段數），網頁用來顯示進度。
+
+### 共用約定（A 和 B 都照這個寫）
+
+**環境變數**：機器開機時由 user data 寫進 `/etc/transcode.env`，程式從環境變數讀，不要寫死。
+
+| 名稱 | 內容 |
+| --- | --- |
+| `IN_BUCKET` | 原檔和中間檔的 bucket |
+| `OUT_BUCKET` | 成品的 bucket |
+| `JOBS_TABLE` | DynamoDB 表格名稱 |
+| `SEG_QUEUE_URL` | SQS 佇列網址 |
+| `AWS_DEFAULT_REGION` | `us-east-1` |
+| `PYTHONPATH` | `/opt/fftoolbox`（import fftoolbox 用） |
+
+**S3 路徑**（`{id}` 是 job_id，段號一律補成三位數，例如 `007`）
+
+| 位置 | 內容 | 誰寫 |
+| --- | --- | --- |
+| `IN_BUCKET/jobs/{id}/input/{檔名}` | 使用者上傳的影片、字幕 | 瀏覽器或壓測腳本，用 API 給的預先簽名網址 |
+| `IN_BUCKET/jobs/{id}/input/fonts/{檔名}` | 使用者上傳的字型 | 同上 |
+| `IN_BUCKET/jobs/{id}/audio.m4a` | 抽出來的音訊 | 控制機（切段時） |
+| `IN_BUCKET/jobs/{id}/seg/{段號}.mp4` | 切好的段 | 控制機（切段時） |
+| `IN_BUCKET/jobs/{id}/enc/{段號}.mp4` | 轉好的段 | worker |
+| `OUT_BUCKET/jobs/{id}/{原檔名}_enc.mp4` | 成品；燒字幕是 `_sub`，只轉音訊是 `_aac`，沿用 fftoolbox 的命名 | 控制機（合併時）；只轉音訊由 worker 直接寫 |
+
+`IN_BUCKET` 設 lifecycle rule，1 天後自動刪；`OUT_BUCKET` 7 天後刪。
+
+**DynamoDB 表格**：分割鍵 `job_id`（字串），隨用隨付（on-demand）。
+
+| 欄位 | 型別 | 內容 | 誰寫 |
+| --- | --- | --- | --- |
+| `job_id` | 字串 | 工作編號 | API |
+| `task` | 字串 | `transcode`、`subtitle`、`audio` | API |
+| `method` | 字串 | `complexity`（預設）或 `uniform`，實驗 3(a) 用 | API |
+| `target_mb` | 數字 | 指定大小，1 MB = 1,000,000 bytes（壓測腳本也這樣算） | API |
+| `files` | 清單 | 上傳的檔案和角色，同 API 的 `files` | API |
+| `status` | 字串 | 見下面的狀態流程 | API、控制機、worker |
+| `phase` | 字串 | `probe`（量複雜度）或 `encode`（正式轉檔），`status` 是 `encoding` 時才有意義 | 控制機 |
+| `segments_total` | 數字 | 段數 | 控制機 |
+| `seg_starts` | 清單 | 每段在原片的起點（秒），從 `segs.csv` 來 | 控制機 |
+| `seg_durations` | 清單 | 每段長度（秒） | 控制機 |
+| `audio_bytes` | 數字 | 音訊檔大小 | 控制機 |
+| `probe_bytes` | map | `{"007": 1234567}`，每段量複雜度的結果 | worker |
+| `bitrates` | map | `{"007": 2400}`，每段分到的位元率（kbps） | 控制機 |
+| `encoded` | 字串 set | 轉好的段號 | worker |
+| `created_at`、`started_at`、`finished_at`、`updated_at` | 數字 | Unix 秒數 | 各自寫 |
+| `output_key`、`output_bytes` | 字串、數字 | 成品位置和大小 | 控制機 |
+| `error` | 字串 | 失敗原因 | 誰失敗誰寫 |
+
+- API 回傳的 `segments_done` 就是 `encoded` 的個數。`encoded` 用 set、`probe_bytes` 用 map，同一段被轉兩次（SQS 重送）也只算一次。
+- worker 用 `UpdateItem` 的 `ADD encoded :s` 和 `SET probe_bytes.#i = :v` 更新，不要先讀再寫，兩台同時寫才不會互蓋。
+
+**SQS 訊息**（JSON）
+
+```json
+{"job_id": "…", "kind": "probe", "index": 7, "start": 70.07, "task": "subtitle",
+ "bitrate_kbps": null, "subtitle": "a.ass", "has_fonts": true}
+```
+
+- `kind`：`probe`（量複雜度）、`encode`（正式轉檔，`bitrate_kbps` 有值）、`audio`（只轉音訊，整支一則）。
+- 檔案位置照上面的 S3 路徑由 `job_id` 和 `index` 算出來，訊息裡不另外放。
+
+**狀態流程**
+
+```
+created ─API start→ queued ─控制機→ splitting ─→ encoding（phase=probe）─→ encoding（phase=encode）─→ merging ─→ done
+                                                  （uniform 跳過 probe）                                    ↘ 任何一步失敗 → failed
+只轉音訊：queued ─控制機→ encoding ─worker→ done
+```
+
+控制機的程式每 5 秒掃一次 DynamoDB，看到哪個工作該往下走就做哪一步。新的控制機開機也是跑同一個迴圈，卡在 `splitting`、`merging` 的工作自然會被重做，「接手」不用另外寫。
+
 ### 網路
 
 - 一個 VPC，跨兩個 AZ，每個 AZ 各一個 public subnet 和 private subnet。
@@ -226,7 +328,7 @@
 
 **worker 壞掉**
 
-- SQS 的 visibility timeout 設成比一段的轉檔時間長一點。worker 掛掉，這段會自動回到佇列，給別台接手。
+- SQS 的 visibility timeout 設 3 分鐘，worker 轉檔時每分鐘延長一次。worker 掛掉就不會再延長，這段最多 3 分鐘後回到佇列，給別台接手。
 - 同一段可能被轉兩次，所以輸出檔名固定（例如 `job123/out_007.mp4`），重轉直接覆蓋，結果一樣。
 - 一段失敗太多次就進 dead-letter queue，工作標成失敗，不會卡死。
 
@@ -298,6 +400,8 @@ ffmpeg -i seg_004.mp4 \
 
 測試素材：Blender 開放電影，剪成 1 分鐘的 1080p 和 4K 片段。
 
+實驗 1 和 3(d) 用 [scripts/loadtest.py](scripts/loadtest.py) 送工作。在控制機或 CloudShell 上跑，不要在筆電上跑（上傳太慢）。每跑一次，`runs/summary.csv` 就多一列總時間和平均時間，換台數重跑就能直接畫加速比。
+
 | 實驗 | 設定 | 量什麼 | 呈現 |
 | --- | --- | --- | --- |
 | 1. Scalability | (a) 固定工作量（例如 20 支 1 分鐘 1080p），worker 固定 1 到 7 台（Learner Lab 上限見第一節）；(b) 用腳本讓工作持續進來，開 Auto Scaling | 總時間、加速比、平行效率；佇列長度、worker 台數、每支影片的等待時間 | 加速比曲線（加上理想的直線對照）；佇列長度和台數隨時間變化的折線圖 |
@@ -342,13 +446,18 @@ ffmpeg -i seg_004.mp4 \
 
 ## 七、分工
 
-| 組員 | 負責 |
-| --- | --- |
-| A：雲端與控制機 | CloudFormation、VPC、兩個 NAT Gateway、gateway endpoint、security group、SQS、兩個 Auto Scaling Group、ALB、CloudWatch 警報與儀表板；控制機上的上傳網頁和 API（任務選單、字幕和字型上傳、缺字型提醒）、DynamoDB 狀態、控制機接手卡住的工作（選配）；壓測腳本；實驗 2 |
-| B：轉檔核心 | 切段、worker（import fftoolbox 的 `job.py`）、合併、指定大小演算法、燒字幕的時間軸、VMAF 量測、實驗 3；最後用 ffmpeg 把簡報和 demo 接成 15 分鐘影片 |
-| C：文件與實驗 | 不寫程式、不剪片。實驗 1（用 A 的壓測腳本跑、匯出 CloudWatch 數據、用試算表畫圖）、實驗 4（用價目表算成本）；報告大部分章節和全文整合；投影片排版；網站上線後當使用者測，寫給社團同仁看的使用說明；開會拍照；交件 |
+**程式由 AI（Claude）寫，三個人負責部署、驗證、實驗、報告和簡報。** 12/16 決定這樣分：程式最花時間、出錯也最難查，交給 AI 寫，三個人的時間留給雲端上的部署和除錯、實驗數據、報告和影片。
 
-三個人要的能力不一樣：B 最吃程式，ffmpeg 和演算法出錯不會當掉，要量檔案大小、VMAF、對畫面才看得出來；A 概念最多，而且卡住會擋到另外兩個人；C 不寫程式，但報告、實驗數據和交件都在 C 身上，12/21 到 12/23 最忙。
+| 誰 | 負責 |
+| --- | --- |
+| Claude（AI） | 全部程式和範本：`app/`、`infra/`、`deploy/`、`scripts/`，以及本機測試（`tests/`）。進不去 Learner Lab，雲端上的錯誤要靠組員貼回來 |
+| A：雲端部署 | 在 Learner Lab 建 stack、照清單確認每一段有通、把錯誤訊息貼回來；確認自動擴展和儀表板；實驗 2；用 draw.io 畫正式架構圖；每天收工刪 compute stack。做法見 [A 的手冊](docs/A-雲端部署.md) |
+| B：轉檔驗證 | 在 EC2 上量單機時間、決定 preset 和段長；檢查段落交界、字幕、大小誤差、音畫同步；實驗 3 和 VMAF；調 alpha 和 overhead；最後用 ffmpeg 把簡報和 demo 接成 15 分鐘影片。做法見 [B 的手冊](docs/B-轉檔驗證.md) |
+| C：文件與實驗 | 不寫程式、不剪片。實驗 1（用壓測腳本跑、匯出 CloudWatch 數據、用試算表畫圖）、實驗 4（用價目表算成本）；報告大部分章節和全文整合；投影片排版；網站上線後當使用者測，寫給社團同仁看的使用說明；開會拍照；交件。做法見 [C 的手冊](docs/C-文件與實驗.md) |
+
+**錯誤怎麼修**：雲端上出錯時，把錯誤訊息（`/var/log/cloud-init-output.log` 或 `journalctl -u worker` 的最後幾十行）和當時在做什麼貼到群組，由負責和 AI 對話的人拿去修。修好推上 GitHub 後，在機器上 `cd /opt/app && sudo git pull && sudo systemctl restart worker`（控制機是 `api control`），或直接砍掉機器讓 Auto Scaling 開新的。
+
+**要誠實寫**：報告、簡報和個人報告的貢獻比例都要寫清楚程式是 AI 寫的。三個人的貢獻是題目和演算法的想法（依複雜度分配位元、切段燒字幕要加回段落起點）、雲端上的部署和除錯、實驗設計和分析、報告和影片。簡報要講得出每個檔案在做什麼（[B 的手冊](docs/B-轉檔驗證.md)第 1 節有整理）。
 
 **Learner Lab 帳號**：每個人的 Learner Lab 是分開的帳號，各有自己的預算和 9 台上限。整套環境用同一份 CloudFormation 範本，誰要做實驗就在自己的帳號建、做完自己刪，預算可以分散用。
 
@@ -370,15 +479,15 @@ ffmpeg -i seg_004.mp4 \
 | 影片 | 不剪片：三人開一場 Google Meet 或 Teams，用內建錄影一次錄完 10 分鐘簡報，輪流分享自己那幾頁；講錯就重錄那個人的段落。B 用 ffmpeg 把簡報和 demo 接起來，要片頭字卡就用 Windows 內建的 Clipchamp |
 | 交件 | C 上傳 YouTube、填表單、交 zip；個人報告每人自己交 |
 
-## 八、每天工作表（12/14 到 12/23）
+## 八、每天工作表（12/14 到 12/28）
 
 截止是 12/23，不是原本以為的 1 月初，原本 5 週的計畫要壓成 10 天。**12/14（一）先開會**：對照這張表看第 1 週做到哪，拍第一張討論照片。
 
-| 日期 | A：雲端與控制機 | B：轉檔核心 | C：文件與實驗 | 當天結束要看到 |
+| 日期 | A：雲端部署 | B：轉檔驗證 | C：文件與實驗 | 當天結束要看到 |
 | --- | --- | --- | --- | --- |
-| **12/15–12/16**<br>（二、三）<br>跑通 | 範本加入 S3、SQS 和 dead-letter queue、DynamoDB、launch template；worker 群組先固定 2 台。範本卡住就先用主控台建、截圖留著，範本之後補。先不做網頁：寫一支送工作的小腳本（`aws s3 cp` 上傳、寫 DynamoDB、通知控制機切段） | worker：拉 SQS、下載、轉檔、上傳、更新 DynamoDB，ffmpeg 指令用 fftoolbox 的 `job.py` 組；切段（記下段落起點）和合併 | 寫 Motivation；查 Related Work 的工具和論文，開始做比較表；查實驗 4 要用的價格（EC2、NAT Gateway、ALB、S3、資料傳輸、MediaConvert） | 用指令上傳一支影片，雲端轉完能下載 |
-| **12/17–12/18**<br>（四、五）<br>擴展與演算法 | worker 依佇列長度自動擴展（最多 7 台）；控制機群組和 ALB；CloudWatch 儀表板；上傳網頁和 API（選檔、指定大小、任務選單、字幕和字型上傳、缺字型提醒、看進度、下載）；壓測腳本 12/18 交給 C | 指定大小演算法；燒字幕：時間軸加回段落起點，在 EC2 上轉完合併，確認交界處沒問題；只轉音訊；VMAF 量測腳本；先用 3 支影片比較三種方法 | 實驗 4 成本表；Mind Map；網頁一上線就當使用者測，問題回報給 A；寫給社團同仁看的使用說明；學會在 CloudWatch 匯出 CSV、用試算表畫圖 | 在網頁上傳一支影片能轉完下載；丟一批影片，看得到 worker 自動加上去；演算法有初步數字 |
-| **12/19–12/20**<br>（六、日）<br>實驗、錄 demo | 實驗 2：砍 worker、砍控制機、停掉一個 AZ；第一次陪 C 跑實驗 1；照第六節錄 demo 畫面 | 實驗 3：(a) 三種分配方法、(b) 段長、(d) 燒字幕的加速比；動作場景截圖並排 | 實驗 1：用壓測腳本跑 1 到 7 台（在主控台改 worker 台數），畫加速比和自動擴展的圖；在旁邊對 demo 腳本，確認每段都有錄到 | 所有圖表做好、demo 錄好；**程式凍結，不再加功能** |
+| **12/15–12/16**<br>（二、三）<br>跑通 | （程式第一版 12/16 由 AI 寫完，本機測試全過）12/16 晚上在自己的帳號建 `tc-storage`、`tc-compute`，照 [A 的手冊](docs/A-雲端部署.md)第 4 節確認每一段有通 | 開一台 c5.large 跑 [EC2實測步驟](docs/EC2實測步驟.md)：單機轉 1 分鐘 1080p 要多久、各 preset 的速度 | 寫 Motivation；查 Related Work 的工具和論文，開始做比較表；查實驗 4 要用的價格 | 雲端上傳一支影片，轉完能下載 |
+| **12/17–12/18**<br>（四、五）<br>擴展與驗證 | 確認自動擴展（丟一批工作，worker 自己加上去、做完自己關掉）和儀表板；先試一次實驗 2(a) 砍 worker；錯誤都貼回來修 | 在雲端上檢查：段落交界有沒有跳格、字幕有沒有錯開、大小誤差、音畫同步；決定 preset 和段長；試跑 VMAF；先用 3 支影片比較三種方法 | 實驗 4 成本表；Mind Map；網站一上線就去用、寫使用說明；在自己的帳號建環境、用壓測腳本試跑一次 | worker 會自動加減；演算法有初步數字 |
+| **12/19–12/20**<br>（六、日）<br>實驗、錄 demo | 實驗 2：砍 worker、砍控制機、拿掉一個 AZ；第一次陪 C 跑實驗 1；照第六節錄 demo 畫面 | 實驗 3：(a) 三種分配方法、(b) 段長、(d) 燒字幕的加速比；動作場景截圖並排 | 實驗 1：用壓測腳本跑 1 到 7 台，畫加速比和自動擴展的圖；在旁邊對 demo 腳本 | 所有圖表做好、demo 錄好；**程式凍結，不再改** |
 | **12/21**<br>（一）<br>寫報告 | 用 draw.io 畫正式架構圖；寫架構、雲端技術、實驗 2 | 寫演算法、實驗 3；幫 C 檢查 Related Work 的技術描述 | Related Work 定稿；寫應用介紹、實驗 1 和 4；整合「最花時間的部分」；整合報告和投影片 | 英文報告和投影片初稿 |
 | **12/22**<br>（二）<br>錄影 | 三人一起開 Google Meet 錄簡報；寫個人報告 | 一起錄簡報；用 ffmpeg 把簡報和 demo 接成 15 分鐘；寫個人報告 | 一起錄簡報；報告轉 PDF，檢查至少 5 頁、12 號字；寫個人報告 | 影片接好、報告 PDF 定稿 |
 | **12/23**<br>（三）<br>交件 | 確認所有資源都刪了 | 檢查影片和報告有沒有錯字、數字對不對 | **中午前**上傳 YouTube，用沒登入的瀏覽器確認看得到；填 Google 表單；投影片和報告壓 zip 上傳 | 每人交個人報告（學號_姓名）。**23:30 截止** |
@@ -388,11 +497,11 @@ ffmpeg -i seg_004.mp4 \
 
 - 每天晚上在群組回報當天的檢查點有沒有到。沒到就照第十節的順序砍，不要拖到最後一天。
 - Related Work、Motivation、Mind Map 不需要實驗數據，12/17 起有空檔就先寫，不要全部擠到 12/21。
-- A 的範本 12/16 前要能建出 SQS 和 worker 群組，B 才能在雲端測試。範本還沒好之前，B 先用主控台手動建一個 SQS、一台 EC2 測。
-- B 量到的「最慢一段」決定 SQS 的 visibility timeout，A 寫範本時要用。
-- A 的壓測腳本 12/18 要交給 C，12/19 開始三個人的實驗都會用到。A 忙不過來，壓測腳本就交給 B。
+- **越早部署越好**。程式在本機測過，但 Learner Lab 上一定還會遇到本機測不到的問題（權限、網路、安裝），每來回一次都要時間。
+- B 12/17 前在 EC2 上量好單機時間（1 分鐘 1080p 多久），C 要用來決定實驗 1 的工作量。
+- **推到 main 的程式，新開的機器就會用到**。12/19 開始做實驗之後，只修會讓實驗做不下去的錯；12/20 之後完全不改。
 - C 不寫程式、不剪片。實驗 1 要在主控台改台數、匯出數據，A 第一次要陪著做，之後 C 自己跑。
-- 控制機接手卡住的工作是選配，沒做的話實驗 2 就不砍控制機。
+- 控制機的迴圈每 5 秒掃一次 DynamoDB，新控制機開機也跑同一個迴圈，接手卡住的工作不用另外寫（見第二節「共用約定」）。
 - 時間不夠，下面這些改成選配：實驗 3(c) 機型比較、Lambda worker、錄 CloudFormation 建立和刪除的畫面、筆電和雲端比賽。
 
 ## 九、檢查清單
@@ -410,6 +519,7 @@ ffmpeg -i seg_004.mp4 \
 - [ ] 每次開會都拍照（報告的 Team Interaction Photos）
 - [ ] 12/23 23:30 前：YouTube 連結填表單、zip 上傳、每人交個人報告
 - [ ] 12/28 前每個人互評 5 組
+- [ ] 報告、簡報、個人報告都寫清楚程式是 AI 寫的
 
 ### 中上：比一般組好
 
