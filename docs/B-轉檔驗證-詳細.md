@@ -6,7 +6,9 @@
 >
 > 很多步驟寫「照[共用任務 N](AWS主控台操作.md)」，意思是打開 [AWS 主控台操作](AWS主控台操作.md)，做那個任務，做完再回來。
 >
-> **你用自己的 Learner Lab 帳號**。每個人的帳號是分開的，預算也分開算；實驗都擠在 A 的帳號，A 的預算會不夠。
+> **你用自己的 Learner Lab 帳號**。實驗 3 要把 worker 固定台數，和 A、C 的實驗放在同一套環境會互相干擾；各用各的帳號，三個人的實驗才能同時跑。
+>
+> 遇到錯誤就照[共用任務 12](AWS主控台操作.md#任務-12-出錯時抓錯誤訊息)抓錯誤訊息貼到群組，負責和 AI 對話的人會拿去修，不用先經過 A。
 
 ## 目錄
 
@@ -17,8 +19,9 @@
 | [任務 B3 在雲端檢查成品](#任務-b3-在雲端檢查成品) | 12/18 | 1 小時 |
 | [任務 B4 實驗 3(a)：位元分配方法](#任務-b4-實驗-3a位元分配方法) | 12/19 | 2 到 3 小時 |
 | [任務 B5 實驗 3(b)：段長](#任務-b5-實驗-3b段長) | 12/20 | 1 小時 |
-| [任務 B6 實驗 3(d)：燒字幕的加速比](#任務-b6-實驗-3d燒字幕的加速比) | 12/20 | 1 到 2 小時 |
-| [任務 B7 把影片接起來](#任務-b7-把影片接起來) | 12/22 | 30 分鐘 |
+| [任務 B6 實驗 3(d)：燒字幕的加速比](#任務-b6-實驗-3d燒字幕的加速比) | 12/20 | 2 小時（大多在等） |
+| [任務 B7 報告和簡報](#任務-b7-報告和簡報) | 12/17 起 | |
+| [任務 B8 把影片接起來](#任務-b8-把影片接起來) | 12/22 下午 | 30 分鐘 |
 | [每天收工](#每天收工) | **每天** | 10 分鐘 |
 
 ---
@@ -313,28 +316,31 @@
 
 ## 任務 B6 實驗 3(d)：燒字幕的加速比
 
-燒字幕的工作，worker 1 到 7 台各跑一次，和一般轉檔的加速比（C 的實驗 1）畫在同一張圖。
+燒字幕和一般轉檔，worker 固定 **1、4、7 台**，每個台數兩種各跑一次，畫兩條加速比比較。兩種都在你的帳號、同一天跑，數字才能直接比（不拿 C 實驗 1 的數字：不同帳號、不同時間，誤差會混進去）。
 
-1. 準備 `.ass` 字幕和字型檔（[任務 B3](#任務-b3-在雲端檢查成品) ② 用的那組），照[共用任務 9](AWS主控台操作.md#任務-9-把筆電的檔案傳到控制機)傳到控制機的 `~/uploads/`。
-2. 確認檔名：
+1. 準備 `.ass` 字幕和字型檔（[任務 B3](#任務-b3-在雲端檢查成品) ② 用的那組）。**檔名先改成英文、不要有空白**，例如 `sub.ass`、`font.ttf`。
+2. 照[共用任務 9](AWS主控台操作.md#任務-9-把筆電的檔案傳到控制機)傳到控制機的 `~/uploads/`，確認檔名：
 
    ```bash
    ls ~/uploads/
    ```
 
-3. **每一輪**（N 從 7 做到 1）：
+3. **每一輪**（N 依序是 7、4、1）：
    1. 照[共用任務 6](AWS主控台操作.md#任務-6-改-worker-台數)把 worker 固定 **N 台**，等機器好。
-   2. 貼上。先把**兩個 `N`** 改成這一輪的台數，`sub.ass`、`font.ttf` 改成你的檔名：
+   2. 貼上。先把**四個 `N`** 改成這一輪的台數，`sub.ass`、`font.ttf` 改成你的檔名。先跑燒字幕 4 支，再跑一般轉檔 4 支：
 
       ```bash
       cd /opt/app && python3 scripts/loadtest.py --api http://localhost:8000 --video ~/videos/clip1080.mp4 \
         --task subtitle --subtitle ~/uploads/sub.ass --font ~/uploads/font.ttf \
-        --jobs 4 --target-mb 20 --label sub-workers=N --out ~/runs/3d/wN
+        --jobs 4 --target-mb 20 --label sub-workers=N --out ~/runs/3d/sub-wN \
+      && python3 scripts/loadtest.py --api http://localhost:8000 --video ~/videos/clip1080.mp4 \
+        --jobs 4 --target-mb 20 --label enc-workers=N --out ~/runs/3d/enc-wN
       ```
 
-   3. 跑完記下最後印的「總時間」。
+   3. 跑完記下兩次的「總時間」。1 台的那一輪最久，大約 40 分鐘到 1 小時。
 4. 全部做完，worker 改回 **Desired 0、Min 0、Max 7**。
-5. 照[共用任務 8](AWS主控台操作.md#任務-8-把控制機上的檔案拿回筆電)把 `runs` 拿回筆電。`3d/summary.csv` 的 `makespan_s` 就是每一輪的總時間，交給 C 一起畫加速比。
+5. 照[共用任務 8](AWS主控台操作.md#任務-8-把控制機上的檔案拿回筆電)把 `runs` 拿回筆電。`3d/summary.csv` 的 `makespan_s` 是每一輪的總時間。
+6. 畫圖：X 軸是台數（1、4、7），兩條線分別是燒字幕和一般轉檔的加速比（1 台的總時間 ÷ N 台的總時間），再加一條理想的直線。
 
 燒字幕的成品不要拿來量 VMAF（字幕會被當成失真），這個實驗只比速度。
 
@@ -342,28 +348,81 @@
 
 ---
 
-## 任務 B7 把影片接起來
+## 任務 B7 報告和簡報
 
-12/22 錄完簡報和 demo 之後，在筆電上做（用 Intel 內顯 QSV，不會吃滿 CPU）。
+不要等到 12/21 才寫。演算法的設計已經定了，不需要實驗數據。
 
-1. 把簡報錄影存成 `talk.mp4`、demo 錄影存成 `demo.mp4`，放在同一個資料夾。
-2. 在那個資料夾開 PowerShell，貼上：
+1. **12/17–12/18**（等 bench 或等機器的空檔）：
+   - 寫報告第 3 章的演算法那一節（英文）：切段、量複雜度、分配位元、兩階段編碼、合併、燒字幕加回段落起點。[一般版第 1 節](B-轉檔驗證.md#1-程式在做什麼)是中文整理，可以照著改寫。
+   - 做自己那幾頁投影片，講稿照 [期末簡報草稿](期末簡報草稿.md)。
+2. **12/21**：補實驗 3 的數字、表格和圖；幫 C 檢查 Related Work 的技術描述。
+3. **12/21 晚上**：錄自己那段簡報，做法見 [C 的手冊](C-文件與實驗.md#12-錄影和交件)第 12 節。檔名 `3-B.mp4`，放到群組的共用資料夾。
+4. **12/22 上午**：三個人一起看第一版，自己的段落有問題就重錄，用同樣的檔名蓋掉。
+
+---
+
+## 任務 B8 把影片接起來
+
+12/22 中午各段定稿之後，在筆電上做（用 Intel 內顯 QSV，不會吃滿 CPU）。各段是不同人、不同工具錄的，解析度、幀率、音訊取樣率多半不同，先統一規格再接。
+
+1. 從共用資料夾把五個檔案下載到同一個資料夾：
+
+   | 檔名 | 內容 |
+   | --- | --- |
+   | `1-C.mp4` | C：動機、相關研究 |
+   | `2-A.mp4` | A：架構、雲端技術、容錯 |
+   | `3-B.mp4` | B：演算法、實驗 3 |
+   | `4-C.mp4` | C：實驗 1、成本、結論 |
+   | `5-demo.mp4` | A 錄的 demo |
+
+2. 每個檔案播一下，記下**要從第幾秒開始、到第幾秒結束**（切掉按錄影、停錄影的那幾秒）。
+3. 在那個資料夾開 PowerShell，先貼這兩行：
 
    ```powershell
-   ffmpeg -i talk.mp4 -i demo.mp4 -filter_complex `
-     "[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30,format=nv12[v0];[0:a]aresample=48000[a0];[1:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30,format=nv12[v1];[1:a]aresample=48000[a1];[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]" `
-     -map "[v]" -map "[a]" -c:v h264_qsv -global_quality 22 -c:a aac -b:a 192k final.mp4
+   New-Item -ItemType Directory -Force norm | Out-Null
+   $vf = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30,format=nv12"
    ```
 
-3. 檢查總長度：
+4. 每個檔案貼一行，統一成 1920×1080、30 fps、48 kHz 雙聲道。`-ss 3` 是從第 3 秒開始、`-to 150` 是到第 150 秒結束，改成步驟 2 記下的數字；不用切的話，把 `-ss 3 -to 150` 整段拿掉：
+
+   ```powershell
+   ffmpeg -y -ss 3 -to 150 -i 1-C.mp4 -vf $vf -c:v h264_qsv -global_quality 22 -c:a aac -ar 48000 -ac 2 -b:a 192k norm\1-C.mp4
+   ```
+
+   ```powershell
+   ffmpeg -y -ss 3 -to 210 -i 2-A.mp4 -vf $vf -c:v h264_qsv -global_quality 22 -c:a aac -ar 48000 -ac 2 -b:a 192k norm\2-A.mp4
+   ```
+
+   ```powershell
+   ffmpeg -y -ss 3 -to 140 -i 3-B.mp4 -vf $vf -c:v h264_qsv -global_quality 22 -c:a aac -ar 48000 -ac 2 -b:a 192k norm\3-B.mp4
+   ```
+
+   ```powershell
+   ffmpeg -y -ss 3 -to 120 -i 4-C.mp4 -vf $vf -c:v h264_qsv -global_quality 22 -c:a aac -ar 48000 -ac 2 -b:a 192k norm\4-C.mp4
+   ```
+
+   ```powershell
+   ffmpeg -y -i 5-demo.mp4 -vf $vf -c:v h264_qsv -global_quality 22 -c:a aac -ar 48000 -ac 2 -b:a 192k norm\5-demo.mp4
+   ```
+
+   - 每個檔案都要**有聲音**（demo 沒錄到聲音的話，在群組講，要另外處理）。
+   - 哪一段重錄了，只要重跑那一行，再做步驟 5。
+5. 照檔名順序接起來（不重新編碼，幾秒就好）：
+
+   ```powershell
+   Get-ChildItem norm\*.mp4 | Sort-Object Name | ForEach-Object { "file 'norm/$($_.Name)'" } | Set-Content -Encoding ascii list.txt
+   ffmpeg -y -f concat -safe 0 -i list.txt -c copy final.mp4
+   ```
+
+6. 檢查總長度：
 
    ```powershell
    ffprobe -v error -show_entries format=duration -of csv=p=0 final.mp4
    ```
 
    大約 `900`（15 分鐘）。
-4. 從頭播一次，看接縫有沒有黑畫面太久、聲音有沒有斷掉。
-5. 交給 C 上傳。
+7. 從頭播一次，看每個接縫有沒有黑畫面太久、聲音有沒有斷掉或突然變大聲。
+8. 交給 C 上傳。
 
 ---
 

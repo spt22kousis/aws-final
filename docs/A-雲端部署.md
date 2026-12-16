@@ -18,6 +18,7 @@
 8. [每天收工](#8-每天收工)
 9. [正式架構圖](#9-正式架構圖)
 10. [常見問題](#10-常見問題)
+11. [報告和簡報](#11-報告和簡報)
 
 ## 1. 架構長什麼樣子
 
@@ -44,6 +45,8 @@
 - NAT Gateway 和 ALB **不用也照時數算錢**，每天收工要刪 `tc-compute`（第 8 節）。
 
 ## 3. 建環境
+
+**第一次建的時候開 Google Meet 分享畫面**。負責和 AI 對話的人一定要在，錯誤當場貼給 AI，不用來回轉；B、C 有空就一起看，之後他們在自己的帳號建環境時才看過一次。
 
 1. 下載範本：GitHub repo 首頁 → 綠色 **Code** → **Download ZIP**，解壓縮。
 2. AWS 主控台 → **CloudFormation** → **Create stack** → **With new resources (standard)** → **Upload a template file** → 選 `infra/storage.yaml` → Next。
@@ -103,7 +106,7 @@ python3 scripts/loadtest.py --api http://localhost:8000 --video ~/videos/clip108
 
 工作都做完後，大約 5 到 10 分鐘，EC2 裡的 `tc-worker` 會自己變成 terminated。
 
-全部通了就在群組說一聲，B 和 C 就可以開始用。
+全部通了就在群組說一聲，B 和 C 就可以在自己的帳號照做。
 
 ## 5. 出錯時怎麼回報、怎麼更新程式
 
@@ -151,6 +154,8 @@ python3 scripts/loadtest.py --api http://localhost:8000 --video ~/videos/clip108
 **實驗 1(a) 要固定台數**：C 會在主控台把 worker 群組的 Min、Max、Desired 都設成 N，擴展規則就動不到它。做完要改回 Min 0、Max 7、Desired 0。
 
 ## 7. 實驗 2：故障恢復
+
+**時間不夠的話，(a) 和 (b) 一定要做**：老師舉的 Failover 範例就是關掉一個 AZ。(c) 可以砍。
 
 每個情境都先開壓測（例如 `--jobs 6`），轉到一半再製造故障。壓測腳本的 `jobs.csv` 會記下每支工作有沒有完成、花多久；跟同樣工作量、沒有故障的那一次比，就知道多花多少時間。每個情境都要記下時間軸：故障時間、偵測到的時間、恢復的時間、工作完成的時間。
 
@@ -216,3 +221,10 @@ AWS 不能真的關掉一個 AZ，用「把那個 AZ 拿掉」來模擬：
 | 網頁上傳時出現「上傳失敗（HTTP 403）」 | 把瀏覽器 F12 → Console 的錯誤和 `journalctl -u api` 貼回來 |
 | 工作一直停在 `encoding`，沒有 worker | 等 8 分鐘。還是沒有的話：CloudWatch → Alarms，看 `tc-compute-backlog` 有沒有變成 In alarm；Auto Scaling Groups → worker → Activity 分頁看有沒有錯誤 |
 | 工作變成 `failed` | 網頁或 `jobs.csv` 有錯誤訊息；再抓那台 worker 的 `journalctl -u worker` 一起貼 |
+
+## 11. 報告和簡報
+
+- **12/17–12/18**：等 stack 建好、等 worker 開機的空檔，先寫報告第 3 章的架構和雲端技術（英文）和自己的投影片。架構已經定了，不用等數據。
+- **12/21**：畫架構圖（第 9 節）；補實驗 2 的時間軸和結果。
+- **12/21 晚上**：錄自己那段簡報（做法見 [C 的手冊](C-文件與實驗.md#12-錄影和交件)第 12 節），檔名 `2-A.mp4`；demo 是 `5-demo.mp4`。都放到群組的共用資料夾。
+- **12/22 上午**：三個人一起看第一版，有問題的段落重錄，**中午前**把最後的檔案給 B。

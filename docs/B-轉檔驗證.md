@@ -4,7 +4,7 @@
 >
 > 對 AWS 主控台不熟的話，看[詳細版](B-轉檔驗證-詳細.md)：每一步都寫了點哪裡、會看到什麼，實驗的指令也都寫好了。
 >
-> **用你自己的 Learner Lab 帳號**（每個人的預算分開算）。A 說「環境通了」之後，照 [AWS 主控台操作](AWS主控台操作.md)的任務 1–4 在自己的帳號建 `tc-storage` 和 `tc-compute`，每天收工照任務 11 刪 `tc-compute`。
+> **用你自己的 Learner Lab 帳號**：實驗 3 要把 worker 固定台數，和 A、C 的實驗放在同一套環境會互相干擾，各用各的帳號才能同時跑。錯誤直接貼群組給負責和 AI 對話的人。A 說「環境通了」之後，照 [AWS 主控台操作](AWS主控台操作.md)的任務 1–4 在自己的帳號建 `tc-storage` 和 `tc-compute`，每天收工照任務 11 刪 `tc-compute`。
 >
 > 程式是 AI 寫的。你不用寫程式，但要看得懂它在做什麼，簡報和報告要講得出來。第 1 節是整理。
 
@@ -18,6 +18,7 @@
 6. [VMAF](#6-vmaf)
 7. [最後把影片接起來](#7-最後把影片接起來)
 8. [看到奇怪結果時](#8-看到奇怪結果時)
+9. [報告和簡報](#9-報告和簡報)
 
 ## 1. 程式在做什麼
 
@@ -125,7 +126,7 @@ aws s3 cp "s3://$OUT_BUCKET/jobs/<job_id>/" ~/outputs/<label>/ --recursive
 
 **(b) 段長**：同一支影片、同樣台數，`--segment-seconds` 用 5、10、30、60 各跑一次。量總時間和 VMAF。注意：切段只能在關鍵影格切，原片關鍵影格間隔比段長還長的話，段會比指定的長。所以先把影片重新編碼一次，關鍵影格固定每 2 秒一個（`-force_key_frames "expr:gte(t,n_forced*2)"`），VMAF 的參考片也用這支。指令見[詳細版任務 B5](B-轉檔驗證-詳細.md#任務-b5-實驗-3b段長)。
 
-**(d) 燒字幕的加速比**：`--task subtitle --subtitle x.ass --font x.ttf`，worker 固定 1 到 7 台各跑一次，和一般轉檔的加速比畫在同一張圖上（一般轉檔的數字用 C 的實驗 1）。
+**(d) 燒字幕的加速比**：worker 固定 1、4、7 台，每個台數各跑一次燒字幕（`--task subtitle --subtitle x.ass --font x.ttf`，4 支）和一次一般轉檔（同一支影片、4 支），兩條加速比畫在同一張圖上。兩種都在自己的帳號、同一天跑；不拿 C 實驗 1 的數字比，不同帳號、不同時間的誤差會混進去。指令見[詳細版任務 B6](B-轉檔驗證-詳細.md#任務-b6-實驗-3d燒字幕的加速比)。
 
 **(c) 機型比較**是選配，時間不夠就砍。
 
@@ -144,15 +145,21 @@ python3 scripts/vmaf.py ~/outputs/uniform-action/action_enc.mp4 ~/videos/action.
 
 ## 7. 最後把影片接起來
 
-12/22 錄完簡報（Google Meet 錄影）和 demo 之後，兩段的解析度、幀率、音訊取樣率多半不同，重新編碼成同樣規格再接。在筆電上用 QSV，不會吃滿 CPU：
+簡報是每個人各自錄的（C 頭尾兩段、A、B 各一段），加上 A 錄的 demo，一共五段：`1-C.mp4`、`2-A.mp4`、`3-B.mp4`、`4-C.mp4`、`5-demo.mp4`。12/22 中午定稿後在筆電上接（用 QSV，不會吃滿 CPU）：
+
+1. 每段先統一成 1920×1080、30 fps、48 kHz 雙聲道，順便用 `-ss`、`-to` 切掉按錄影、停錄影的那幾秒，輸出到 `norm\`。
+2. 用 concat demuxer 照檔名順序直接複製接起來。
 
 ```powershell
-ffmpeg -i talk.mp4 -i demo.mp4 -filter_complex `
-  "[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30,format=nv12[v0];[0:a]aresample=48000[a0];[1:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30,format=nv12[v1];[1:a]aresample=48000[a1];[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]" `
-  -map "[v]" -map "[a]" -c:v h264_qsv -global_quality 22 -c:a aac -b:a 192k final.mp4
+New-Item -ItemType Directory -Force norm | Out-Null
+$vf = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30,format=nv12"
+ffmpeg -y -ss 3 -to 150 -i 1-C.mp4 -vf $vf -c:v h264_qsv -global_quality 22 -c:a aac -ar 48000 -ac 2 -b:a 192k norm\1-C.mp4
+# 其他四段照樣各一行
+Get-ChildItem norm\*.mp4 | Sort-Object Name | ForEach-Object { "file 'norm/$($_.Name)'" } | Set-Content -Encoding ascii list.txt
+ffmpeg -y -f concat -safe 0 -i list.txt -c copy final.mp4
 ```
 
-接好後檢查總長度（`ffprobe -v error -show_entries format=duration -of csv=p=0 final.mp4`），大約 900 秒，交給 C 上傳。
+每段都要有聲音，不然接起來會出錯。哪段重錄了只要重跑那一行再接一次。完整步驟見[詳細版任務 B8](B-轉檔驗證-詳細.md#任務-b8-把影片接起來)。接好後檢查總長度（`ffprobe -v error -show_entries format=duration -of csv=p=0 final.mp4`），大約 900 秒，交給 C 上傳。
 
 ## 8. 看到奇怪結果時
 
@@ -164,3 +171,10 @@ ffmpeg -i talk.mp4 -i demo.mp4 -filter_complex `
 | 交界處跳格、花屏 | 截圖和 job_id 貼回來 |
 | 字幕在交界處閃一下 | 截圖和 job_id 貼回來 |
 | 工作 `failed`，錯誤說「指定大小太小」 | 目標大小連音訊都放不下，換大一點的目標 |
+
+## 9. 報告和簡報
+
+- **12/17–12/18**：等 bench 或等機器的空檔，先寫報告第 3 章的演算法那一節（英文，第 1 節的中文整理可以照著改寫）和自己的投影片。設計已經定了，不用等數據。
+- **12/21**：補實驗 3 的數字、表格和圖；幫 C 檢查 Related Work 的技術描述。
+- **12/21 晚上**：錄自己那段簡報（做法見 [C 的手冊](C-文件與實驗.md#12-錄影和交件)第 12 節），檔名 `3-B.mp4`。
+- **12/22**：上午一起看第一版、重錄有問題的段落；下午照第 7 節接影片。
