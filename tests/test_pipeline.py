@@ -100,6 +100,29 @@ def test_transcode_complexity(aws, media, tmp_path):
 
 
 @needs_ffmpeg
+def test_transcode_bitrate(aws, media):
+    """指定視訊位元率：平均（依段長加權）等於指定值，複雜的段還是分到比較多。"""
+    job_id = submit(aws, "transcode", {"clip.mp4": ("video", media["clip"].read_bytes())}, video_kbps=300)
+    j = run_until_done(aws, job_id)
+    assert j["status"] == "done", j
+    assert j["video_kbps"] == 300 and j["target_mb"] is None and j["duration"]
+    item = aws["c"].plain(aws["c"].get_job(job_id))
+    rates = [item["bitrates"][aws["c"].idx(i)] for i in range(4)]
+    durs = item["seg_durations"]
+    assert sum(r * d for r, d in zip(rates, durs)) / sum(durs) == pytest.approx(300, rel=0.02)
+    assert rates[3] > rates[0]
+
+
+@needs_ffmpeg
+def test_transcode_bitrate_uniform(aws, media):
+    job_id = submit(aws, "transcode", {"clip.mp4": ("video", media["clip"].read_bytes())},
+                    video_kbps=300, method="uniform")
+    assert run_until_done(aws, job_id)["status"] == "done"
+    item = aws["c"].plain(aws["c"].get_job(job_id))
+    assert set(item["bitrates"].values()) == {300}
+
+
+@needs_ffmpeg
 def test_transcode_uniform(aws, media):
     job_id = submit(aws, "transcode", {"clip.mp4": ("video", media["clip"].read_bytes())},
                     target_mb=0.5, method="uniform")
@@ -170,6 +193,12 @@ def test_api_rejects_bad_requests(aws):
     assert cl.post("/api/jobs", json={"task": "nope", "files": []}).status_code == 400
     assert cl.post("/api/jobs", json={"task": "transcode", "files": [{"name": "a.mp4", "role": "video"}]}
                    ).status_code == 400                                  # 沒有 target_mb
+    assert cl.post("/api/jobs", json={"task": "transcode", "target_mb": 5, "video_kbps": 2000,
+                                      "files": [{"name": "a.mp4", "role": "video"}]}
+                   ).status_code == 400                                  # 大小和位元率只能選一個
+    assert cl.post("/api/jobs", json={"task": "transcode", "video_kbps": 10,
+                                      "files": [{"name": "a.mp4", "role": "video"}]}
+                   ).status_code == 400                                  # 位元率太低
     assert cl.post("/api/jobs", json={"task": "transcode", "target_mb": 5,
                                       "files": [{"name": "../a.mp4", "role": "video"}]}).status_code == 400
     assert cl.post("/api/jobs", json={"task": "subtitle", "target_mb": 5,

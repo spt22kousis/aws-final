@@ -234,6 +234,15 @@ aws s3 cp ~/runs "s3://$OUT_BUCKET/results/" --recursive
 | 6 The most time-consuming part | 每人一段，**你**整合 | 收三個人的段落，統一語氣：遇到什麼問題、怎麼解決、以後可以怎麼改進 |
 | 7 Team Interaction Photos | **你** | 每次開會的照片，加日期說明 |
 
+**第 6 章「以後可以怎麼改進」可以寫的點**（已經知道的限制；做完實驗找到別的瓶頸再補）：
+
+- **從 Google 雲端硬碟匯入、匯出**：社員的影片常常已經在雲端硬碟裡。完整版要 Google 登入（OAuth），登入又一定要 HTTPS，時間不夠沒做。
+- **HTTPS**：ALB 現在只收 HTTP。正式上線要在前面加 CloudFront，或用自己的網域申請憑證。
+- **最多 7 台 worker**：Learner Lab 同時最多 9 台 EC2。用實驗 1 量到的平行效率，推估台數更多時的加速比。
+- **切段和合併只在一台機器上做**：這是加速比的上限（Amdahl 定律），實驗 1 可以量出它佔總時間多少。可以改成 worker 直接讀原片的某一段，不用先切好。
+- **擴展慢半拍**：SQS 的數據每分鐘才更新，新機器開機加安裝 ffmpeg 還要幾分鐘。可以先做好裝好軟體的 AMI，或平常保留一台 worker 待命（但要多花錢）。
+- **權限**：Learner Lab 不能自己建 IAM role，所有機器都用 `LabInstanceProfile`。正式環境會給控制機和 worker 各一個最小權限的 role，例如 worker 只能讀寫 `jobs/` 底下的檔案。
+
 **Related Work 比較表**（欄可以再加）：
 
 | | 類型 | 平行／分散 | 指定大小 | 燒 ASS 特效字幕 | 自動擴展 | 費用 |

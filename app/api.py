@@ -24,7 +24,7 @@ ROLES = {"video", "subtitle", "font"}
 METHODS = {"complexity", "uniform"}
 BAD_NAME = re.compile(r"[\\/\x00-\x1f]|^\.\.?$")
 PUBLIC_FIELDS = ("job_id", "task", "method", "status", "phase", "segments_total", "created_at",
-                 "started_at", "finished_at", "target_mb", "output_bytes", "error")
+                 "started_at", "finished_at", "target_mb", "video_kbps", "duration", "output_bytes", "error")
 
 
 class BadRequest(Exception):
@@ -85,8 +85,11 @@ def create_job():
         raise BadRequest("只有燒錄字幕才能上傳字幕和字型")
 
     target_mb = _number(body, "target_mb", 0.1, 10000)
-    if task != "audio" and target_mb is None:
-        raise BadRequest("要指定大小（target_mb）")
+    video_kbps = _number(body, "video_kbps", 50, 100000)
+    if task == "audio":
+        target_mb = video_kbps = None          # 只轉音訊不用指定
+    elif (target_mb is None) == (video_kbps is None):
+        raise BadRequest("要指定大小（target_mb）或視訊位元率（video_kbps），二選一")
     method = body.get("method") or "complexity"
     if method not in METHODS:
         raise BadRequest("method 要是 complexity 或 uniform")
@@ -96,7 +99,8 @@ def create_job():
     job_id = uuid.uuid4().hex[:12]
     item = {"job_id": job_id, "task": task, "method": method, "files": files, "status": "created",
             "created_at": c.now(), "updated_at": c.now()}
-    for k, v in (("target_mb", target_mb), ("segment_seconds", segment_seconds), ("alpha", alpha)):
+    for k, v in (("target_mb", target_mb), ("video_kbps", video_kbps),
+                 ("segment_seconds", segment_seconds), ("alpha", alpha)):
         if v is not None:
             item[k] = c.num(v)
     c.table().put_item(Item=item)

@@ -21,6 +21,13 @@ def test_allocate_alpha_zero_is_uniform():
     assert a == u
 
 
+def test_allocate_bits_keeps_average_bitrate():
+    durations = [10, 10, 4]
+    kbps = encode.allocate_bits([100, 500, 80], durations, encode.bitrate_bits(2000, durations), alpha=1.0)
+    assert sum(k * d for k, d in zip(kbps, durations)) / sum(durations) == pytest.approx(2000, rel=0.01)
+    assert kbps[1] > kbps[0]
+
+
 def test_allocate_target_too_small():
     with pytest.raises(encode.EncodeError):
         encode.allocate([1, 1], [10, 10], target_mb=0.1, audio_bytes=200_000)

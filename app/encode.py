@@ -34,6 +34,9 @@ def audio_kbps() -> int:
     return int(os.environ.get("AUDIO_KBPS", "128"))
 
 
+MIN_KBPS = 50            # 每段視訊位元率的下限
+
+
 def default_alpha() -> float:
     return float(os.environ.get("ALPHA", "1.0"))
 
@@ -210,17 +213,36 @@ def video_bits(target_mb: float, audio_bytes: int, overhead: float) -> float:
     return target_mb * 8e6 * (1 - overhead) - audio_bytes * 8
 
 
-def allocate(probe_bytes: list[int], durations: list[float], target_mb: float, audio_bytes: int,
-             alpha: float | None = None, overhead: float | None = None) -> list[int]:
-    """依複雜度分配：每段分到的位元數和 probe 大小的 alpha 次方成正比。回傳每段 kbps。"""
+def bitrate_bits(video_kbps: float, durations: list[float]) -> float:
+    """指定平均位元率時，視訊的總位元數 = 位元率 × 總長度。"""
+    return video_kbps * 1000 * sum(durations)
+
+
+def allocate_bits(probe_bytes: list[int], durations: list[float], total_bits: float,
+                  alpha: float | None = None) -> list[int]:
+    """把 total_bits 依複雜度分給每段：每段分到的位元數和 probe 大小的 alpha 次方成正比。回傳每段 kbps。"""
     alpha = default_alpha() if alpha is None else alpha
-    overhead = default_overhead() if overhead is None else overhead
-    total = video_bits(target_mb, audio_bytes, overhead)
-    if total <= 0:
+    if total_bits <= 0:
         raise EncodeError("指定大小太小，連音訊都放不下")
     w = [max(b, 1) ** alpha for b in probe_bytes]
-    s = sum(w)
-    return [max(50, round(total * wi / s / d / 1000)) for wi, d in zip(w, durations)]
+    # 每段最少 MIN_KBPS。被拉到下限的段先扣掉，剩下的位元再依比例分給其他段，總數才不會超過
+    floor = set()
+    while True:
+        left = total_bits - sum(MIN_KBPS * 1000 * durations[i] for i in floor)
+        s = sum(w[i] for i in range(len(w)) if i not in floor)
+        rates = [MIN_KBPS * 1000 if i in floor or s <= 0 or left <= 0 else left * w[i] / s / durations[i]
+                 for i in range(len(w))]
+        low = {i for i, r in enumerate(rates) if r < MIN_KBPS * 1000} - floor
+        if not low:
+            return [round(r / 1000) for r in rates]
+        floor |= low
+
+
+def allocate(probe_bytes: list[int], durations: list[float], target_mb: float, audio_bytes: int,
+             alpha: float | None = None, overhead: float | None = None) -> list[int]:
+    """指定大小、依複雜度分配。回傳每段 kbps。"""
+    overhead = default_overhead() if overhead is None else overhead
+    return allocate_bits(probe_bytes, durations, video_bits(target_mb, audio_bytes, overhead), alpha)
 
 
 def allocate_uniform(durations: list[float], target_mb: float, audio_bytes: int,
@@ -230,5 +252,5 @@ def allocate_uniform(durations: list[float], target_mb: float, audio_bytes: int,
     total = video_bits(target_mb, audio_bytes, overhead)
     if total <= 0:
         raise EncodeError("指定大小太小，連音訊都放不下")
-    kbps = max(50, round(total / sum(durations) / 1000))
+    kbps = max(MIN_KBPS, round(total / sum(durations) / 1000))
     return [kbps] * len(durations)

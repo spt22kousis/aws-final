@@ -27,6 +27,10 @@ API 介面見 README 第二節「API」。
     python3 loadtest.py --api ... --video a.mp4 --jobs 3 --target-mb 20 --method uniform \
         --label uniform --out runs/uniform
 
+指定視訊位元率（不指定大小）：
+
+    python3 loadtest.py --api ... --video a.mp4 --jobs 1 --video-kbps 2500 --out runs/kbps
+
 實驗 3(d)：燒字幕：
 
     python3 loadtest.py --api ... --task subtitle --video a.mp4 --subtitle a.ass \
@@ -124,7 +128,11 @@ def create_and_upload(api: str, job: Job, args) -> None:
         files.append({"name": font.name, "role": "font"})
         local[font.name] = font
 
-    body = {"task": args.task, "target_mb": args.target_mb, "method": args.method, "files": files}
+    body = {"task": args.task, "method": args.method, "files": files}
+    if args.target_mb is not None:
+        body["target_mb"] = args.target_mb
+    if args.video_kbps is not None:
+        body["video_kbps"] = args.video_kbps
     if args.segment_seconds is not None:
         body["segment_seconds"] = args.segment_seconds
     if args.alpha is not None:
@@ -214,7 +222,7 @@ JOB_HEADER = [
 SUMMARY_HEADER = [
     "label", "task", "method", "alpha", "segment_seconds", "jobs", "done", "failed", "interval_s", "target_mb",
     "makespan_s", "mean_s", "median_s", "p95_s", "max_s", "jobs_per_min",
-    "mean_size_error_pct", "started_at_unix",
+    "mean_size_error_pct", "started_at_unix", "video_kbps",
 ]
 
 
@@ -227,6 +235,8 @@ def main() -> int:
                     help="要上傳的影片；可以給多次，工作會輪流用")
     ap.add_argument("--task", choices=["transcode", "subtitle", "audio"], default="transcode")
     ap.add_argument("--target-mb", type=float, default=None, help="指定大小（MB）；audio 可以不給")
+    ap.add_argument("--video-kbps", type=float, default=None,
+                    help="改成指定視訊平均位元率（kbps），和 --target-mb 二選一")
     ap.add_argument("--method", choices=["complexity", "uniform"], default="complexity",
                     help="位元分配方法（實驗 3(a) 用，預設 complexity）")
     ap.add_argument("--alpha", type=float, help="依複雜度分配的指數（實驗 3(a)，預設用伺服器的 1.0）")
@@ -250,8 +260,8 @@ def main() -> int:
             ap.error(f"找不到檔案：{p}")
     if args.task == "subtitle" and not args.subtitle:
         ap.error("--task subtitle 要給 --subtitle")
-    if args.task != "audio" and args.target_mb is None:
-        ap.error("轉影片要給 --target-mb")
+    if args.task != "audio" and (args.target_mb is None) == (args.video_kbps is None):
+        ap.error("轉影片要給 --target-mb 或 --video-kbps（二選一）")
     summary_path = args.summary or (args.out.parent / "summary.csv")
 
     jobs = [Job(i, args.video[i % len(args.video)]) for i in range(args.jobs)]
@@ -346,7 +356,7 @@ def main() -> int:
         r(statistics.median(walls) if walls else None), r(percentile(walls, 0.95)),
         r(max(walls) if walls else None),
         r(len(done) / makespan * 60 if makespan else None),
-        r(statistics.mean(errs) if errs else None), round(t0, 1),
+        r(statistics.mean(errs) if errs else None), round(t0, 1), args.video_kbps or "",
     ]
     append_csv(summary_path, SUMMARY_HEADER, row)
 

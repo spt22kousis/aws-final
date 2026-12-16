@@ -12,10 +12,13 @@
   h1 { font-size: 1.5rem; margin: 0 0 4px; }
   .sub { color: var(--muted); margin: 0 0 24px; }
   section { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 20px; margin-bottom: 16px; }
-  label.row { display: block; margin: 0 0 14px; }
+  .row { margin: 0 0 14px; }
   .label { display: block; font-weight: 600; margin-bottom: 4px; }
+  label.label { width: fit-content; cursor: pointer; }
   .hint { color: var(--muted); font-size: .875rem; }
-  label.row .hint { display: block; margin-top: 4px; }
+  .row .hint { display: block; margin-top: 4px; }
+  .modes { display: flex; gap: 16px; margin-bottom: 8px; }
+  .modes label { cursor: pointer; }
   .tasks { display: flex; gap: 8px; flex-wrap: wrap; }
   .tasks label { flex: 1 1 150px; border: 1px solid var(--line); border-radius: 6px; padding: 10px; cursor: pointer; }
   .tasks input { margin-right: 6px; }
@@ -36,37 +39,54 @@
 <body>
 <main>
   <h1>雲端轉檔工具箱</h1>
-  <p class="sub">上傳影片、指定大小，雲端切段平行轉檔。燒 karaoke 特效字幕也不用開著筆電等。</p>
+  <p class="sub">上傳影片、指定大小或位元率，雲端切段平行轉檔。燒 karaoke 特效字幕也不用開著筆電等。</p>
 
   <form id="form">
     <section>
       <span class="label">要做什麼</span>
       <div class="tasks">
-        <label><input type="radio" name="task" value="transcode" checked>一般轉檔<br><span class="hint">壓成 H.264，指定大小</span></label>
+        <label><input type="radio" name="task" value="transcode" checked>一般轉檔<br><span class="hint">壓成 H.264，指定大小或位元率</span></label>
         <label><input type="radio" name="task" value="subtitle">燒錄字幕<br><span class="hint">把 .ass 字幕燒進畫面</span></label>
         <label><input type="radio" name="task" value="audio">只轉音訊<br><span class="hint">畫面不動，音訊轉 AAC</span></label>
       </div>
     </section>
 
     <section>
-      <label class="row"><span class="label">影片</span>
-        <input type="file" id="video" accept="video/*,audio/*,.mkv" required></label>
+      <div class="row"><label class="label" for="video">影片</label>
+        <input type="file" id="video" accept="video/*,audio/*,.mkv" required>
+        <span class="hint" id="videoInfo"></span></div>
       <div id="subFields" class="hidden">
-        <label class="row"><span class="label">字幕（.ass）</span>
-          <input type="file" id="subtitle" accept=".ass,.ssa"></label>
-        <label class="row"><span class="label">字型（可以選很多個）</span>
+        <div class="row"><label class="label" for="subtitle">字幕（.ass）</label>
+          <input type="file" id="subtitle" accept=".ass,.ssa"></div>
+        <div class="row"><label class="label" for="fonts">字型（可以選很多個）</label>
           <input type="file" id="fonts" accept=".ttf,.otf,.ttc" multiple>
-          <span class="hint">字幕用到、但沒有內嵌在字幕檔裡的字型都要上傳，不然會變成預設字型。上傳後會幫你檢查。</span></label>
+          <span class="hint">字幕用到、但沒有內嵌在字幕檔裡的字型都要上傳，不然會變成預設字型。上傳後會幫你檢查。</span></div>
       </div>
       <div id="sizeFields">
-        <span class="label">指定大小</span>
-        <input type="number" id="target" min="0.5" step="0.1" value="50"> MB
-        <div class="chips">
-          <button type="button" data-mb="10">Discord 10 MB</button>
-          <button type="button" data-mb="25">25 MB</button>
-          <button type="button" data-mb="50">50 MB</button>
-          <button type="button" data-mb="100">100 MB</button>
+        <div class="modes">
+          <label><input type="radio" name="mode" value="size" checked> 指定大小</label>
+          <label><input type="radio" name="mode" value="bitrate"> 指定位元率</label>
         </div>
+        <div id="sizeMode">
+          <input type="number" id="target" min="0.1" step="0.1" value="50"> MB
+          <div class="chips">
+            <button type="button" data-mb="10">Discord 10 MB</button>
+            <button type="button" data-mb="25">25 MB</button>
+            <button type="button" data-mb="50">50 MB</button>
+            <button type="button" data-mb="100">100 MB</button>
+          </div>
+        </div>
+        <div id="bitrateMode" class="hidden">
+          <input type="number" id="kbps" min="50" max="100000" step="50" value="2500"> kbps（視訊）
+          <div class="chips">
+            <button type="button" data-kbps="1000">1000</button>
+            <button type="button" data-kbps="2500">2500</button>
+            <button type="button" data-kbps="5000">5000</button>
+            <button type="button" data-kbps="8000">8000</button>
+          </div>
+          <span class="hint">這是整支影片視訊的平均位元率，音訊另外是 128 kbps。複雜的畫面會分到比較多、簡單的比較少，平均是你填的數字。</span>
+        </div>
+        <p class="hint" id="estimate"></p>
       </div>
     </section>
 
@@ -90,12 +110,58 @@ const STATE = {
 };
 
 function task() { return document.querySelector("input[name=task]:checked").value; }
+function mode() { return document.querySelector("input[name=mode]:checked").value; }
 function syncFields() {
   $("subFields").classList.toggle("hidden", task() !== "subtitle");
   $("sizeFields").classList.toggle("hidden", task() === "audio");
+  $("sizeMode").classList.toggle("hidden", mode() !== "size");
+  $("bitrateMode").classList.toggle("hidden", mode() !== "bitrate");
+  estimate();
 }
-document.querySelectorAll("input[name=task]").forEach((r) => r.addEventListener("change", syncFields));
-document.querySelectorAll("[data-mb]").forEach((b) => b.addEventListener("click", () => { $("target").value = b.dataset.mb; }));
+document.querySelectorAll("input[name=task], input[name=mode]").forEach((r) => r.addEventListener("change", syncFields));
+document.querySelectorAll("[data-mb]").forEach((b) => b.addEventListener("click", () => { $("target").value = b.dataset.mb; estimate(); }));
+document.querySelectorAll("[data-kbps]").forEach((b) => b.addEventListener("click", () => { $("kbps").value = b.dataset.kbps; estimate(); }));
+$("target").addEventListener("input", estimate);
+$("kbps").addEventListener("input", estimate);
+
+// 讀影片長度（瀏覽器讀得到的格式才有，讀不到就不顯示預估）
+const AUDIO_KBPS = 128;
+let duration = null;
+$("video").addEventListener("change", () => {
+  duration = null;
+  $("videoInfo").textContent = "";
+  estimate();
+  const f = $("video").files[0];
+  if (!f) return;
+  const v = document.createElement("video");
+  v.preload = "metadata";
+  v.onloadedmetadata = () => {
+    if (isFinite(v.duration) && v.duration > 0) {
+      duration = v.duration;
+      $("videoInfo").textContent = `長度 ${fmtTime(duration)}，${(f.size / 1e6).toFixed(1)} MB`;
+      estimate();
+    }
+    URL.revokeObjectURL(v.src);
+  };
+  v.onerror = () => URL.revokeObjectURL(v.src);
+  v.src = URL.createObjectURL(f);
+});
+function fmtTime(s) { const m = Math.floor(s / 60); return `${m}:${String(Math.round(s % 60)).padStart(2, "0")}`; }
+function estimate() {
+  const out = $("estimate");
+  out.textContent = "";
+  if (!duration || task() === "audio") return;
+  if (mode() === "size") {
+    const mb = parseFloat($("target").value);
+    if (!(mb > 0)) return;
+    const v = (mb * 8000 * 0.985) / duration - AUDIO_KBPS;
+    out.textContent = v > 50 ? `視訊平均大約 ${Math.round(v)} kbps` : "這個大小太小，畫面會很糊或無法轉檔";
+  } else {
+    const k = parseFloat($("kbps").value);
+    if (!(k > 0)) return;
+    out.textContent = `成品大約 ${(((k + AUDIO_KBPS) * duration) / 8000).toFixed(1)} MB`;
+  }
+}
 syncFields();
 
 async function api(method, path, body) {
@@ -139,7 +205,10 @@ $("form").addEventListener("submit", async (ev) => {
     for (const f of $("fonts").files) files.push({ file: f, role: "font" });
   }
   const body = { task: t, files: files.map((f) => ({ name: f.file.name, role: f.role })) };
-  if (t !== "audio") body.target_mb = parseFloat($("target").value);
+  if (t !== "audio") {
+    if (mode() === "size") body.target_mb = parseFloat($("target").value);
+    else body.video_kbps = parseFloat($("kbps").value);
+  }
 
   $("submit").disabled = true;
   $("status").classList.remove("hidden");
@@ -227,7 +296,9 @@ async function poll(jobId) {
     } else if (j.status === "merging") pct = 97;
     $("log").textContent = `工作編號：${jobId}　已經過 ${secs} 秒`;
     if (j.status === "done") {
-      setState(`完成！${(j.output_bytes / 1e6).toFixed(2)} MB`, 100, "ok");
+      let msg = `完成！${(j.output_bytes / 1e6).toFixed(2)} MB`;
+      if (j.video_kbps && j.duration) msg += `（整體平均 ${Math.round((j.output_bytes * 8) / j.duration / 1000)} kbps，含音訊）`;
+      setState(msg, 100, "ok");
       const a = document.createElement("a");
       a.className = "download"; a.href = j.download_url; a.textContent = "下載";
       $("actions").replaceChildren(a, document.createElement("br"),

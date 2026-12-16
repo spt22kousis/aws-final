@@ -202,9 +202,10 @@
 - `status` 只會是 `created`、`queued`、`splitting`、`encoding`、`merging`、`done`、`failed` 其中一個，和容錯那節的階段對應。
 - 建立和開始分成兩步：壓測時先把所有影片傳完，再一起按開始，量到的時間才不會混進上傳時間。
 - 產生預先簽名的 PUT 網址時不要指定 `ContentType`，不然腳本和瀏覽器送的 Content-Type 對不上，S3 會回 403。
-- `task` 是 `audio` 時 `target_mb` 可以給 `null`（照音訊的預設位元率）。
+- 不想指定大小時，改帶 `video_kbps`（視訊的平均位元率，50 到 100000），和 `target_mb` 二選一。依複雜度分配時，複雜的段落分得多、簡單的分得少，依段長加權的平均等於 `video_kbps`；音訊另外照預設的 128 kbps。
+- `task` 是 `audio` 時 `target_mb`、`video_kbps` 都不用給（照音訊的預設位元率）。
 - `POST /api/jobs` 另外可以帶 `segment_seconds`（段長，實驗 3(b)）和 `alpha`（依複雜度分配的指數，實驗 3(a)），沒帶就用伺服器的預設值（10 秒、1.0）。
-- `GET /api/jobs/{job_id}` 另外回傳 `phase`（`probe` 或 `encode`）和 `probe_done`（量完複雜度的段數），網頁用來顯示進度。
+- `GET /api/jobs/{job_id}` 另外回傳 `phase`（`probe` 或 `encode`）、`probe_done`（量完複雜度的段數）、`target_mb`、`video_kbps`、`duration`（片長秒數，切段後才有），網頁用來顯示進度和平均位元率。
 
 ### 共用約定（A 和 B 都照這個寫）
 
@@ -240,6 +241,7 @@
 | `task` | 字串 | `transcode`、`subtitle`、`audio` | API |
 | `method` | 字串 | `complexity`（預設）或 `uniform`，實驗 3(a) 用 | API |
 | `target_mb` | 數字 | 指定大小，1 MB = 1,000,000 bytes（壓測腳本也這樣算） | API |
+| `video_kbps` | 數字 | 指定視訊平均位元率，和 `target_mb` 只會有一個 | API |
 | `files` | 清單 | 上傳的檔案和角色，同 API 的 `files` | API |
 | `status` | 字串 | 見下面的狀態流程 | API、控制機、worker |
 | `phase` | 字串 | `probe`（量複雜度）或 `encode`（正式轉檔），`status` 是 `encoding` 時才有意義 | 控制機 |

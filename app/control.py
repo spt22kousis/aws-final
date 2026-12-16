@@ -117,14 +117,14 @@ def do_split(job: dict) -> None:
             "probe_bytes": {}, "split_seconds": c.num(round(time.time() - t0, 2)),
         }
         method = job.get("method") or "complexity"
-        target = float(job["target_mb"])
+        durations = [s.duration for s in segs]
+        budget = video_budget(job, durations, audio_bytes)
+        if budget <= 0:
+            raise encode.EncodeError("指定大小太小，連音訊都放不下")
         if method == "uniform":
-            kbps = encode.allocate_uniform([s.duration for s in segs], target, audio_bytes,
-                                           overhead=_overhead(job))
-            fields |= {"phase": "encode", "bitrates": {c.idx(i): k for i, k in enumerate(kbps)}}
+            kbps = max(encode.MIN_KBPS, round(budget / sum(durations) / 1000))
+            fields |= {"phase": "encode", "bitrates": {c.idx(i): kbps for i in range(len(segs))}}
         else:
-            if encode.video_bits(target, audio_bytes, _overhead(job)) <= 0:
-                raise encode.EncodeError("指定大小太小，連音訊都放不下")
             fields["phase"] = "probe"
         fields["status"] = "encoding"
         # 先改狀態再送訊息；中間掛掉的話，check_stall 會把沒送出去的補送
@@ -141,6 +141,13 @@ def _overhead(job: dict) -> float:
     return float(job["overhead"]) if job.get("overhead") is not None else encode.default_overhead()
 
 
+def video_budget(job: dict, durations: list[float], audio_bytes: int) -> float:
+    """視訊可以用的總位元數：指定位元率就是 位元率 × 長度；指定大小就扣掉音訊和封裝的空間。"""
+    if job.get("video_kbps") is not None:
+        return encode.bitrate_bits(float(job["video_kbps"]), durations)
+    return encode.video_bits(float(job["target_mb"]), audio_bytes, _overhead(job))
+
+
 def do_allocate(job: dict) -> None:
     job_id = job["job_id"]
     n = int(job["segments_total"])
@@ -148,8 +155,8 @@ def do_allocate(job: dict) -> None:
     sizes = [int(probe[c.idx(i)]) for i in range(n)]
     durations = [float(x) for x in job["seg_durations"]]
     alpha = float(job["alpha"]) if job.get("alpha") is not None else None
-    kbps = encode.allocate(sizes, durations, float(job["target_mb"]), int(job.get("audio_bytes") or 0),
-                           alpha=alpha, overhead=_overhead(job))
+    budget = video_budget(job, durations, int(job.get("audio_bytes") or 0))
+    kbps = encode.allocate_bits(sizes, durations, budget, alpha=alpha)
     bitrates = {c.idx(i): k for i, k in enumerate(kbps)}
     if not c.set_fields(job_id, {"phase": "encode", "bitrates": bitrates}, expect_status="encoding"):
         return
@@ -184,8 +191,12 @@ def do_merge(job: dict) -> None:
         c.set_fields(job_id, {"status": "done", "output_key": key, "output_bytes": size,
                               "merge_seconds": c.num(round(time.time() - t0, 2)), "finished_at": c.now()})
         target = float(job.get("target_mb") or 0)
-        err = f"，和目標差 {(size / 1e6 - target) / target * 100:+.2f}%" if target else ""
-        log(job_id, f"合併完成：{size / 1e6:.2f} MB{err}")
+        if target:
+            note = f"，和目標差 {(size / 1e6 - target) / target * 100:+.2f}%"
+        else:
+            dur = float(job.get("duration") or 0)
+            note = f"，整體平均 {size * 8 / dur / 1000:.0f} kbps（含音訊）" if dur else ""
+        log(job_id, f"合併完成：{size / 1e6:.2f} MB{note}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
