@@ -22,6 +22,7 @@
 | [scripts/devstack.py](scripts/devstack.py) | 在筆電上跑一整套假的雲端（moto），改完程式在瀏覽器裡試 |
 | [docs/EC2實測步驟.md](docs/EC2實測步驟.md) | 在 c5.large 上量單機轉檔和切段時間 |
 | [scripts/bench.sh](scripts/bench.sh) | 上面用的計時腳本 |
+| [docs/期末簡報草稿.md](docs/期末簡報草稿.md) | 期末 10 分鐘英文簡報的草稿：15 頁的投影片文字、講稿、秒數、要放的圖，附 demo 旁白 |
 | [docs/提案簡報草稿.md](docs/提案簡報草稿.md) | 轉檔題目的提案簡報草稿（中文；期末投影片要用英文另外做） |
 | [docs/TODO.md](docs/TODO.md) | 待辦想法 |
 | [docs/course/](docs/course/) | 老師給的期末報告說明和 Word 範本 |
