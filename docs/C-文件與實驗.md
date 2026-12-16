@@ -2,6 +2,8 @@
 
 > 你負責：實驗 1（加速比、自動擴展）和實驗 4（成本），報告大部分章節和全文整合，投影片排版，網站的使用說明，開會拍照，交件。**不用寫程式，也不用剪片。** 要打指令的地方都寫好了，整段複製、貼上就能跑。
 >
+> 對 AWS 主控台不熟的話，實驗 1 照[詳細版](C-文件與實驗-詳細.md)做：每一步都寫了點哪裡、會看到什麼。
+>
 > 卡住就在群組問：AWS 主控台和網站問 A，轉檔和演算法問 B。不要自己悶著。
 
 ## 目錄
@@ -106,13 +108,10 @@
 4. **第一次**連進去時，下載測試影片（大約 5 分鐘）：
 
    ```bash
-   mkdir -p ~/videos ~/runs && cd ~/videos
-   wget -q --show-progress http://download.blender.org/peach/bigbuckbunny_movies/big_buck_bunny_1080p_h264.mov
-   ffmpeg -loglevel error -ss 60 -i big_buck_bunny_1080p_h264.mov -t 60 -c:v copy -c:a aac clip1080.mp4
-   ls -lh clip1080.mp4
+   bash /opt/app/scripts/get_videos.sh
    ```
 
-   最後一行看到 `clip1080.mp4` 和它的大小，就好了。
+   最後一行看到 `好了：/root/videos/clip1080.mp4（…M）` 就好了。
 
 **貼上的方法**：Session Manager 的終端機裡，Windows 用 **Ctrl+Shift+V** 或按右鍵貼上。
 
@@ -278,7 +277,7 @@ aws s3 cp ~/runs "s3://$OUT_BUCKET/results/" --recursive
 3. 燒字幕要準備什麼：`.ass` 檔、字型檔；網頁提醒缺字型時怎麼辦
 4. 指定大小怎麼填（例如 Discord 上傳上限）
 5. 要等多久、怎麼看進度
-6. 下載連結 7 天後失效
+6. 下載連結 1 小時內有效：轉好就下載。網頁關掉或過期後，網頁上沒辦法再拿到，要重新轉
 7. 常見問題：你自己用的時候卡住的地方
 
 用的時候覺得怪的地方（按鈕看不懂、錯誤訊息看不懂、等很久沒反應），都記下來回報給 A。這也是測試。

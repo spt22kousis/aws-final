@@ -11,6 +11,8 @@
 | [docs/A-雲端部署.md](docs/A-雲端部署.md) | A 的手冊：建 stack、確認每一段有通、回報錯誤、自動擴展、實驗 2、每天收工 |
 | [docs/B-轉檔驗證.md](docs/B-轉檔驗證.md) | B 的手冊：程式在做什麼、EC2 上要檢查什麼、可以調的參數、實驗 3、VMAF、接影片 |
 | [docs/C-文件與實驗.md](docs/C-文件與實驗.md) | C 的手冊：建環境、跑實驗 1、成本表、畫圖、報告、交件，指令都能直接貼 |
+| [docs/A-雲端部署-詳細.md](docs/A-雲端部署-詳細.md)、[B](docs/B-轉檔驗證-詳細.md)、[C](docs/C-文件與實驗-詳細.md) | 三本手冊的詳細版：每一步寫點哪裡、會看到什麼，給對 AWS 主控台不熟的人照著做 |
+| [docs/AWS主控台操作.md](docs/AWS主控台操作.md) | 詳細版共用的主控台操作：開 Learner Lab、建 stack、連進機器、改 worker 台數、拿檔案、每天收工、抓錯誤訊息 |
 | [app/](app/) | 程式：`api.py`（API 和網頁）、`control.py`（切段、分配、合併）、`worker.py`（轉檔）、`encode.py`（ffmpeg 指令和位元分配）、`common.py`（共用設定） |
 | [infra/](infra/) | CloudFormation 範本：`storage.yaml`（S3、DynamoDB、SQS）、`compute.yaml`（VPC、NAT、ALB、兩個 Auto Scaling Group、儀表板） |
 | [deploy/](deploy/) | 機器開機時的安裝腳本和 systemd 設定 |
@@ -18,6 +20,7 @@
 | [scripts/loadtest.py](scripts/loadtest.py) | 壓測腳本：一次送很多支工作、記下每支花多久，實驗 1、3 用；用法寫在檔案開頭 |
 | [scripts/export_metrics.sh](scripts/export_metrics.sh) | 匯出 CloudWatch 的佇列長度和 worker 台數，實驗 1(b) 用 |
 | [scripts/vmaf.py](scripts/vmaf.py) | 成品和原片比 VMAF（平均和最差 5%），實驗 3 用 |
+| [scripts/get_videos.sh](scripts/get_videos.sh) | 下載測試影片（Blender 開放電影）；`exp3` 會量每一分鐘的複雜度，挑出靜態、動作、混合三段 |
 | [scripts/show_job.py](scripts/show_job.py) | 在雲端機器上印出一個工作的段落起點、複雜度、位元率、大小誤差 |
 | [scripts/devstack.py](scripts/devstack.py) | 在筆電上跑一整套假的雲端（moto），改完程式在瀏覽器裡試 |
 | [docs/EC2實測步驟.md](docs/EC2實測步驟.md) | 在 c5.large 上量單機轉檔和切段時間 |

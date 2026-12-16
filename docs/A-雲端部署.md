@@ -2,6 +2,8 @@
 
 > 你負責：在 Learner Lab 建環境、確認每一段有通、把錯誤貼回來修；確認自動擴展和儀表板；實驗 2（故障恢復）；畫正式架構圖；每天收工刪 compute stack。
 >
+> 對 AWS 主控台不熟的話，看[詳細版](A-雲端部署-詳細.md)：每一步都寫了點哪裡、會看到什麼。
+>
 > **程式和範本都寫好了**（`app/`、`infra/`、`deploy/`），本機用模擬的 AWS 測過整條流程。但還沒在真的 Learner Lab 上跑過，第一次部署一定會遇到本機測不到的問題。遇到就照第 5 節把錯誤貼回來，修好再繼續。
 
 ## 目錄
@@ -84,9 +86,7 @@ EC2 → **Target Groups** → 點 tc-compute 開頭的那個 → **Targets** 分
 **③ 送一支工作**（在控制機的終端機）
 
 ```bash
-mkdir -p ~/videos && cd ~/videos
-wget -q --show-progress http://download.blender.org/peach/bigbuckbunny_movies/big_buck_bunny_1080p_h264.mov
-ffmpeg -loglevel error -ss 60 -i big_buck_bunny_1080p_h264.mov -t 60 -c:v copy -c:a aac clip1080.mp4
+bash /opt/app/scripts/get_videos.sh      # 下載 Big Buck Bunny，剪出 ~/videos/clip1080.mp4，約 5 分鐘
 cd /opt/app
 python3 scripts/loadtest.py --api http://localhost:8000 --video ~/videos/clip1080.mp4 --jobs 1 --target-mb 20 --out ~/runs/try
 ```

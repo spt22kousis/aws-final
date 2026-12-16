@@ -2,12 +2,16 @@
 
 > 你負責：在 EC2 上量單機時間、決定 preset 和段長；在雲端上檢查轉出來的東西對不對（段落交界、字幕、大小誤差、音畫同步）；實驗 3 和 VMAF；調 alpha 和 overhead；簡報講演算法；最後把影片接起來。
 >
+> 對 AWS 主控台不熟的話，看[詳細版](B-轉檔驗證-詳細.md)：每一步都寫了點哪裡、會看到什麼，實驗的指令也都寫好了。
+>
+> **用你自己的 Learner Lab 帳號**（每個人的預算分開算）。A 說「環境通了」之後，照 [AWS 主控台操作](AWS主控台操作.md)的任務 1–4 在自己的帳號建 `tc-storage` 和 `tc-compute`，每天收工照任務 11 刪 `tc-compute`。
+>
 > 程式是 AI 寫的。你不用寫程式，但要看得懂它在做什麼，簡報和報告要講得出來。第 1 節是整理。
 
 ## 目錄
 
 1. [程式在做什麼](#1-程式在做什麼)
-2. [12/16–12/17：量單機時間](#2-1216121-7量單機時間)
+2. [12/16–12/17：量單機時間](#2-12161217量單機時間)
 3. [在雲端上要檢查什麼](#3-在雲端上要檢查什麼)
 4. [可以調的參數](#4-可以調的參數)
 5. [實驗 3](#5-實驗-3)
@@ -51,7 +55,7 @@
 
 ## 3. 在雲端上要檢查什麼
 
-A 的環境通了之後（[A 的手冊](A-雲端部署.md)第 4 節），用網頁或壓測腳本轉幾支，**下載成品回筆電**檢查。
+在自己的帳號建好環境之後，用網頁或壓測腳本轉幾支，**下載成品回筆電**檢查。
 
 **① 段落交界有沒有跳格或花屏**：交界在每段的起點。在控制機上用 [scripts/show_job.py](../scripts/show_job.py) 查：
 
@@ -91,7 +95,7 @@ ffmpeg -ss 39.5 -i out.mp4 -frames:v 30 -q:v 2 frame_%02d.jpg
 
 ## 5. 實驗 3
 
-素材：Blender 開放電影（Big Buck Bunny、Sintel、Tears of Steel，CC 授權），各剪 1 分鐘 1080p，挑三種：**靜態多的**、**動作多的**、**混合的**。剪法見 [EC2實測步驟](EC2實測步驟.md)。把三支放到控制機的 `~/videos/`。
+素材：Blender 開放電影（Big Buck Bunny、Sintel、Tears of Steel，CC 授權）各挑 1 分鐘 1080p：**靜態多的**、**動作多的**、**混合的**。在控制機跑 `bash /opt/app/scripts/get_videos.sh exp3`（約 30 到 40 分鐘）：它會下載三部片，每一分鐘用 ultrafast 轉一次量大小（`~/videos/scan.csv`），挑最小的當 `static.mp4`、最大的當 `action.mp4`、中間的當 `mixed.mp4`（`clips.csv`）。片頭 30 秒和最後 1/4（片尾名單）不算。
 
 所有實驗都在控制機跑壓測腳本（`sudo -i; cd /opt/app` 之後）。**worker 台數固定**（例如 4 台，Min=Max=Desired=4，方法見 [C 的手冊](C-文件與實驗.md)第 6 節），結果才能比。
 
@@ -108,7 +112,7 @@ for v in static action mixed; do
 done
 ```
 
-單機整支兩階段（基準）：在另一台 c5.large（不要在控制機上，會拖慢它）照 [EC2實測步驟](EC2實測步驟.md) 跑兩階段，位元率 = (20 × 8,000,000 × 0.985 − 音訊位元) ÷ 片長秒數。
+單機整支兩階段（基準）：12 支跑完、worker 改回 0 台之後，直接在控制機跑（和 worker 同機型，這時 CPU 是空的），位元率 = (20 × 8,000,000 × 0.985 − 音訊位元) ÷ 片長秒數。指令見[詳細版任務 B4](B-轉檔驗證-詳細.md#任務-b4-實驗-3a位元分配方法)步驟 6。
 
 每一支成品都下載下來跑 VMAF（第 6 節）。成品在 `OUT_BUCKET` 的 `jobs/<job_id>/`，`job_id` 在 `jobs.csv`：
 
@@ -119,7 +123,7 @@ aws s3 cp "s3://$OUT_BUCKET/jobs/<job_id>/" ~/outputs/<label>/ --recursive
 
 表格：影片 × 方法 → 大小誤差、VMAF 平均、VMAF 最差 5%、時間。圖：並排長條圖、VMAF 對時間的散佈圖；同一個動作場景三種方法的截圖並排（讓看不懂 VMAF 的人也看得出差別）。
 
-**(b) 段長**：同一支影片、同樣台數，`--segment-seconds` 用 5、10、30、60 各跑一次。量總時間和 VMAF。注意：切段只能在關鍵影格切，原片關鍵影格間隔比段長還長的話，段會比指定的長。先用 `ffprobe -select_streams v -skip_frame nokey -show_entries frame=pts_time -of csv=p=0 in.mp4` 看關鍵影格間隔；太長就先統一重新編碼一次（`-g` 設成 fps × 2）再做這個實驗。
+**(b) 段長**：同一支影片、同樣台數，`--segment-seconds` 用 5、10、30、60 各跑一次。量總時間和 VMAF。注意：切段只能在關鍵影格切，原片關鍵影格間隔比段長還長的話，段會比指定的長。所以先把影片重新編碼一次，關鍵影格固定每 2 秒一個（`-force_key_frames "expr:gte(t,n_forced*2)"`），VMAF 的參考片也用這支。指令見[詳細版任務 B5](B-轉檔驗證-詳細.md#任務-b5-實驗-3b段長)。
 
 **(d) 燒字幕的加速比**：`--task subtitle --subtitle x.ass --font x.ttf`，worker 固定 1 到 7 台各跑一次，和一般轉檔的加速比畫在同一張圖上（一般轉檔的數字用 C 的實驗 1）。
 
@@ -134,7 +138,7 @@ python3 scripts/vmaf.py ~/outputs/uniform-action/action_enc.mp4 ~/videos/action.
   --target-mb 20 --label uniform-action --csv ~/runs/vmaf.csv
 ```
 
-- VMAF 很吃 CPU，**不要在控制機或正在做實驗的 worker 上跑**。用單機基準那台 c5.large 跑。
+- VMAF 很吃 CPU。在控制機跑，但要等實驗都跑完、worker 改回 0 台、沒有工作在轉的時候。
 - 輸出 `vmaf_mean`（平均）和 `vmaf_p5`（最差 5%）。依複雜度分配要贏的是最差 5%：動作場景不會糊掉。
 - 燒字幕的成品不要拿來比（字幕會被當成失真），3(d) 只比速度。
 
