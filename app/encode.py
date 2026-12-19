@@ -110,6 +110,47 @@ class Segment:
     path: Path
     start: float
     duration: float
+    skip_frames: int = 0     # 轉檔時開頭要丟掉幾格（見 hidden_preroll）
+
+
+def video_packets(path: Path, limit: int = 3000) -> list[tuple[float, bool]]:
+    """前 limit 個視訊封包的 (pts 秒數, 有沒有被 edit list 藏起來)。"""
+    proc = subprocess.run(
+        [FFPROBE, "-v", "error", "-select_streams", "v:0", "-read_intervals", f"%+#{limit}",
+         "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if proc.returncode != 0:
+        raise EncodeError(f"ffprobe 讀不了 {Path(path).name}：{proc.stderr.strip()[-300:]}")
+    packets = []
+    for line in proc.stdout.splitlines():
+        pts, _, flags = line.strip().partition(",")
+        try:
+            packets.append((float(pts), "D" in flags))
+        except ValueError:
+            continue
+    return packets
+
+
+def hidden_preroll(src: Path, first_seg: Path) -> tuple[int, float] | None:
+    """原片開頭有些影格被 edit list 藏起來（用 -ss 加直接複製剪出來的片段、手機裡修剪過的影片都會有）。
+    直接複製切段後，這些影格可能變成看得到的（成品比音訊長、聲音對不上、VMAF 對不齊），
+    也可能還是藏著（segs.csv 的第一段長度卻把它算進去，分到的位元用不完，成品變小）。
+    回傳 (第一段開頭要丟掉幾格, 第一段裡真正的開頭在第幾秒)；原片沒有藏起來的影格就回傳 None。"""
+
+    def leading_hidden(packets: list[tuple[float, bool]]) -> int:
+        """只算排在第一個看得到的影格之前的（片尾也可能有藏起來的，不能算進來）。"""
+        first = min((t for t, hidden in packets if not hidden), default=None)
+        return sum(1 for t, hidden in packets if hidden and (first is None or t < first))
+
+    hidden_src = leading_hidden(video_packets(src))
+    if hidden_src == 0:
+        return None
+    seg = video_packets(first_seg)
+    visible = sorted(t for t, hidden in seg if not hidden)
+    if not visible:
+        return None
+    skip = max(min(hidden_src - leading_hidden(seg), len(visible) - 1), 0)
+    return skip, visible[skip]
 
 
 def split(src: Path, out_dir: Path, seconds: float) -> list[Segment]:
@@ -127,6 +168,14 @@ def split(src: Path, out_dir: Path, seconds: float) -> list[Segment]:
             segments.append(Segment(i, out_dir / name, start, max(end - start, 0.001)))
     if not segments:
         raise EncodeError("切段後沒有任何段落")
+    preroll = hidden_preroll(src, segments[0].path)
+    if preroll:
+        # segs.csv 的時間包含藏起來的那段，全部往前移 offset 秒；第一段轉檔時丟掉開頭 skip 格
+        skip, offset = preroll
+        first = segments[0]
+        segments[0] = Segment(0, first.path, 0.0, max(first.start + first.duration - offset, 0.001), skip)
+        for s in segments[1:]:
+            s.start = max(s.start - offset, 0.0)
     return segments
 
 
@@ -148,11 +197,17 @@ def merge(parts: list[Path], audio: Path | None, dst: Path) -> None:
 
 # ---------- worker：量複雜度、正式轉檔、只轉音訊 ----------
 
-def probe_size(seg: Path, work: Path) -> int:
+def skip_filter(skip_frames: int) -> list[str]:
+    """丟掉開頭 skip_frames 格（見 hidden_preroll），時間改回從 0 開始。"""
+    return [f"trim=start_frame={skip_frames},setpts=PTS-STARTPTS"] if skip_frames > 0 else []
+
+
+def probe_size(seg: Path, work: Path, skip_frames: int = 0) -> int:
     """用最快的設定轉一次，檔案越大代表畫面越複雜。"""
     out = work / "probe.mp4"
-    run([FFMPEG, "-hide_banner", "-nostdin", "-y", "-i", seg, "-an", "-c:v", "libx264",
-         "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", out])
+    vf = skip_filter(skip_frames)
+    run([FFMPEG, "-hide_banner", "-nostdin", "-y", "-i", seg, "-an", *(["-vf", vf[0]] if vf else []),
+         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", out])
     return out.stat().st_size
 
 
@@ -167,12 +222,14 @@ def subtitle_filter(start: float, ass: Path, fonts_dir: Path | None) -> tuple[st
 
 
 def encode_segment(seg: Path, dst: Path, kbps: int, *, start: float = 0.0, ass: Path | None = None,
-                   fonts_dir: Path | None = None, x264_preset: str | None = None) -> None:
+                   fonts_dir: Path | None = None, x264_preset: str | None = None, skip_frames: int = 0) -> None:
     """指定位元率的兩階段編碼。每段的 profile、level、pix_fmt 都一樣，合併時才能直接複製。"""
     info = probe(seg)
-    vf, tmp = (None, None)
+    filters, tmp = skip_filter(skip_frames), None
     if ass is not None:
-        vf, tmp = subtitle_filter(start, ass, fonts_dir)
+        sub_vf, tmp = subtitle_filter(start, ass, fonts_dir)
+        filters.append(sub_vf)
+    vf = ",".join(filters)
     passlog = dst.parent / f"{dst.stem}-pass"
     # -fps_mode passthrough：兩個階段都不補也不丟影格。沒指定的話，Ubuntu 24.04 的 ffmpeg 6.1 輸出到 null 時照原樣，
     # 輸出 mp4 時卻會依時間戳補影格，兩階段影格數對不上，pass 2 的統計檔不夠用，x264 會出錯或當掉。

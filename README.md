@@ -252,6 +252,7 @@
 | `segments_total` | 數字 | 段數 | 控制機 |
 | `seg_starts` | 清單 | 每段在原片的起點（秒），從 `segs.csv` 來 | 控制機 |
 | `seg_durations` | 清單 | 每段長度（秒） | 控制機 |
+| `seg0_skip_frames` | 數字 | 第一段轉檔時開頭要丟掉幾格（原片用 edit list 藏起來、切段後變成看得到的影格），通常是 0 | 控制機 |
 | `audio_bytes` | 數字 | 音訊檔大小 | 控制機 |
 | `probe_bytes` | map | `{"007": 1234567}`，每段量複雜度的結果 | worker |
 | `bitrates` | map | `{"007": 2400}`，每段分到的位元率（kbps） | 控制機 |
@@ -267,10 +268,11 @@
 
 ```json
 {"job_id": "…", "kind": "probe", "index": 7, "start": 70.07, "task": "subtitle",
- "bitrate_kbps": null, "subtitle": "a.ass", "has_fonts": true}
+ "bitrate_kbps": null, "subtitle": "a.ass", "has_fonts": true, "skip_frames": 0}
 ```
 
 - `kind`：`probe`（量複雜度）、`encode`（正式轉檔，`bitrate_kbps` 有值）、`audio`（只轉音訊，整支一則）。
+- `skip_frames`：只有第一段可能不是 0，量複雜度和轉檔時都先丟掉開頭這幾格。
 - 檔案位置照上面的 S3 路徑由 `job_id` 和 `index` 算出來，訊息裡不另外放。
 
 **狀態流程**

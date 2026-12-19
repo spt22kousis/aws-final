@@ -61,6 +61,7 @@ def segment_messages(job: dict, kind: str, indices: list[int]) -> list[dict]:
         "job_id": job["job_id"], "kind": kind, "index": i, "start": starts[i], "task": job["task"],
         "bitrate_kbps": bitrates.get(c.idx(i)) if kind == "encode" else None,
         "subtitle": c.file_of(job, "subtitle"), "has_fonts": bool(c.font_names(job)),
+        "skip_frames": int(job.get("seg0_skip_frames") or 0) if i == 0 else 0,
     } for i in indices]
 
 
@@ -112,6 +113,7 @@ def do_split(job: dict) -> None:
             "segments_total": len(segs),
             "seg_starts": [c.num(round(s.start, 6)) for s in segs],
             "seg_durations": [c.num(round(s.duration, 6)) for s in segs],
+            "seg0_skip_frames": segs[0].skip_frames,
             "audio_bytes": audio_bytes, "has_audio": info.has_audio,
             "width": info.width, "height": info.height, "duration": c.num(round(info.duration, 3)),
             "probe_bytes": {}, "split_seconds": c.num(round(time.time() - t0, 2)),

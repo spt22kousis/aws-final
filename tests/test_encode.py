@@ -108,6 +108,54 @@ def test_two_pass_keeps_frames_on_irregular_timestamps(tmp_path, monkeypatch):
     assert frame_count(out) == frame_count(src) == 60
 
 
+def ff(*args) -> None:
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", *map(str, args)], check=True)
+
+
+@needs_ffmpeg
+def test_hidden_preroll_is_dropped(tmp_path):
+    """用 -ss 加直接複製剪出來的片段（get_videos.sh 的做法），開頭會有一段被 edit list 藏起來的影格。
+    原片：0–2 秒全白、2–8 秒全黑、8–12 秒 testsrc2，每 4 秒一個關鍵影格。從 2.5 秒剪 7.5 秒，
+    片段裡就藏著 0–2.5 秒（關鍵影格在 0 秒）。成品要是 7.5 秒、開頭是黑的，不能把藏起來的白色露出來。"""
+    src = tmp_path / "src.mp4"
+    ff("-f", "lavfi", "-i", "color=c=white:s=320x240:r=30:d=2", "-f", "lavfi", "-i", "color=c=black:s=320x240:r=30:d=6",
+       "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=4", "-f", "lavfi", "-i", "sine=d=12",
+       "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]", "-map", "[v]", "-map", "3:a",
+       "-c:v", "libx264", "-preset", "ultrafast", "-g", "120", "-keyint_min", "120", "-sc_threshold", "0",
+       "-pix_fmt", "yuv420p", "-c:a", "aac", src)
+    clip = tmp_path / "clip.mp4"
+    ff("-ss", "2.5", "-i", src, "-t", "7.5", "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-c:a", "aac", clip)
+
+    segs = encode.split(clip, tmp_path / "seg", seconds=2)
+    assert sum(s.duration for s in segs) == pytest.approx(7.5, abs=0.1)
+    assert segs[0].start == 0
+    audio = tmp_path / "audio.m4a"
+    encode.extract_audio(clip, audio, kbps=64)
+    parts = []
+    for s in segs:
+        out = tmp_path / f"enc_{s.index:03d}.mp4"
+        assert encode.probe_size(s.path, tmp_path, s.skip_frames) > 0
+        encode.encode_segment(s.path, out, 300, x264_preset="ultrafast", skip_frames=s.skip_frames)
+        parts.append(out)
+    final = tmp_path / "final.mp4"
+    encode.merge(parts, audio, final)
+    assert encode.probe(final).duration == pytest.approx(7.5, abs=0.15)
+    assert mean_luma(final, 0.5) < 30        # 原片 3 秒處，全黑
+    assert mean_luma(final, 6.5) > 60        # 原片 9 秒處，testsrc2
+
+
+def test_hidden_preroll_offsets(monkeypatch):
+    """藏起來的 5 格（-0.5 到 -0.1 秒）：切段後變成看得到的，要丟 5 格；切段後還藏著，就不用丟，只校正時間。"""
+    src = [(-0.5 + 0.1 * k, True) for k in range(5)] + [(0.1 * k, False) for k in range(20)]
+    shown = [(0.1 * k, False) for k in range(25)]          # 整段往後移 0.5 秒，全部看得到
+    packets = {"src": src, "shown": shown, "kept": src}
+    monkeypatch.setattr(encode, "video_packets", lambda p: packets[str(p)])
+    assert encode.hidden_preroll("src", "shown") == (5, pytest.approx(0.5))
+    assert encode.hidden_preroll("src", "kept") == (0, pytest.approx(0.0))
+    packets["src"] = shown
+    assert encode.hidden_preroll("src", "shown") is None
+
+
 @needs_ffmpeg
 @needs_fftoolbox
 def test_subtitle_offset_on_segment(media, tmp_path):

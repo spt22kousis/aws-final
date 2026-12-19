@@ -121,8 +121,9 @@ def handle(msg: dict, work: Path) -> None:
     seg = work / "seg.mp4"
     c.s3().download_file(c.in_bucket(), c.seg_key(job_id, i), str(seg))
 
+    skip = int(msg.get("skip_frames") or 0)
     if kind == "probe":
-        size = encode.probe_size(seg, work)
+        size = encode.probe_size(seg, work, skip_frames=skip)
         c.table().update_item(
             Key={"job_id": job_id},
             UpdateExpression="SET probe_bytes.#i = :v, updated_at = :t",
@@ -134,7 +135,7 @@ def handle(msg: dict, work: Path) -> None:
             ass, fonts = subtitle_files(job_id, msg["subtitle"], bool(msg.get("has_fonts")))
         out = work / "enc.mp4"
         encode.encode_segment(seg, out, int(msg["bitrate_kbps"]), start=float(msg["start"]),
-                              ass=ass, fonts_dir=fonts)
+                              ass=ass, fonts_dir=fonts, skip_frames=skip)
         c.s3().upload_file(str(out), c.in_bucket(), c.enc_key(job_id, i))
         c.table().update_item(
             Key={"job_id": job_id},

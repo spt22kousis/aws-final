@@ -27,6 +27,7 @@ MIRRORS=(
   https://mirrors.dotsrc.org/blender          # 丹麥
   https://download.blender.org                # 官網，AWS 上通常是 403
 )
+UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
 if [ -n "${BBB_FILE:-}" ]; then
   BBB_FILE=$(realpath -m "$BBB_FILE")   # 下面會 cd，相對路徑要先換成完整路徑
   [ -s "$BBB_FILE" ] || { echo "找不到 $BBB_FILE" >&2; exit 1; }
@@ -56,7 +57,8 @@ get() {  # 路徑 存成的檔名：輪流試各個站，下載 zip、解壓縮�
   [ -s "$file" ] && { echo "已經有 $file"; return 0; }
   for m in "${MIRRORS[@]}"; do
     echo "下載 $file（$m）..."
-    if ! wget -q --show-progress -c --tries=2 --timeout=30 -O "$file.zip" "$m/$path"; then
+    # 用瀏覽器的 user agent：官網（Cloudflare）擋 wget 預設的，A 在 12/19 實測這樣可以下載；鏡像站不影響
+    if ! wget -q --show-progress -c --tries=2 --timeout=30 -U "$UA" -O "$file.zip" "$m/$path"; then
       echo "  這個站抓不到，換下一個（抓到一半的會接著抓）"
       continue
     fi
