@@ -229,13 +229,15 @@
      dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 ~/videos/$v.mp4)
      kbps=$(python3 -c "print(round((20*8e6*0.985 - 128000*$dur) / $dur / 1000))")
      mkdir -p ~/outputs/single-$v; t0=$(date +%s)
-     ffmpeg -y -loglevel error -i ~/videos/$v.mp4 -an -c:v libx264 -preset $PRESET -b:v ${kbps}k -pix_fmt yuv420p -pass 1 -passlogfile /tmp/p -f null /dev/null
-     ffmpeg -y -loglevel error -i ~/videos/$v.mp4 -c:v libx264 -preset $PRESET -b:v ${kbps}k -pix_fmt yuv420p -pass 2 -passlogfile /tmp/p -c:a aac -b:a 128k ~/outputs/single-$v/single.mp4
+     ffmpeg -y -loglevel error -i ~/videos/$v.mp4 -an -c:v libx264 -preset $PRESET -b:v ${kbps}k -pix_fmt yuv420p -fps_mode passthrough -pass 1 -passlogfile /tmp/p -f null /dev/null
+     ffmpeg -y -loglevel error -i ~/videos/$v.mp4 -c:v libx264 -preset $PRESET -b:v ${kbps}k -pix_fmt yuv420p -fps_mode passthrough -pass 2 -passlogfile /tmp/p -c:a aac -b:a 128k ~/outputs/single-$v/single.mp4
      echo "$v,$PRESET,$kbps,$(( $(date +%s) - t0 ))" | tee -a ~/runs/3a/single.csv
    done
    ```
 
    位元率的算法：(20 MB × 8,000,000 × 0.985 − 音訊 128 kbps × 片長) ÷ 片長，和雲端版用一樣的目標。
+
+   `-fps_mode passthrough` 不能拿掉：沒有它的話，第 2 階段輸出 mp4 時會補影格，兩個階段的影格數對不上，x264 會出錯（`Incomplete MB-tree stats file`）。
 7. 檢查有沒有 libvmaf：
 
    ```bash

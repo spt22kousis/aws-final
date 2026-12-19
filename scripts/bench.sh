@@ -5,12 +5,14 @@ set -euo pipefail
 IN=$(realpath "$1"); PRESET=${2:-medium}; BR=${3:-3000k}
 W="work_$(basename "$IN" .mp4)_$PRESET"; rm -rf "$W"; mkdir "$W"; cd "$W"
 ff() { ffmpeg -hide_banner -loglevel error -y "$@"; }
+# 兩階段都要加 -fps_mode passthrough，不然第 2 階段輸出 mp4 時會補影格，影格數對不上，x264 會出錯
+FM=(-fps_mode passthrough)
 ms() { date +%s%N | cut -b1-13; }
 
 # 1. 單機整支兩階段（對照組）
 s=$(ms)
-ff -i "$IN" -an -c:v libx264 -preset "$PRESET" -b:v "$BR" -pass 1 -passlogfile whole -f null /dev/null
-ff -i "$IN" -an -c:v libx264 -preset "$PRESET" -b:v "$BR" -pass 2 -passlogfile whole whole.mp4
+ff -i "$IN" -an -c:v libx264 -preset "$PRESET" -b:v "$BR" "${FM[@]}" -pass 1 -passlogfile whole -f null /dev/null
+ff -i "$IN" -an -c:v libx264 -preset "$PRESET" -b:v "$BR" "${FM[@]}" -pass 2 -passlogfile whole whole.mp4
 WHOLE=$(( $(ms) - s ))
 
 # 2. 抽音訊、切段
@@ -24,8 +26,8 @@ SPLIT=$(( $(ms) - s ))
 for f in seg_*.mp4; do
   n=${f#seg_}; n=${n%.mp4}
   s=$(ms)
-  ff -i "$f" -c:v libx264 -preset "$PRESET" -b:v "$BR" -pass 1 -passlogfile "p$n" -f null /dev/null
-  ff -i "$f" -c:v libx264 -preset "$PRESET" -b:v "$BR" -pass 2 -passlogfile "p$n" "out_$n.mp4"
+  ff -i "$f" -c:v libx264 -preset "$PRESET" -b:v "$BR" "${FM[@]}" -pass 1 -passlogfile "p$n" -f null /dev/null
+  ff -i "$f" -c:v libx264 -preset "$PRESET" -b:v "$BR" "${FM[@]}" -pass 2 -passlogfile "p$n" "out_$n.mp4"
   echo "$n $(( $(ms) - s ))" >> seg_times.txt
 done
 

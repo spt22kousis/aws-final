@@ -174,9 +174,12 @@ def encode_segment(seg: Path, dst: Path, kbps: int, *, start: float = 0.0, ass: 
     if ass is not None:
         vf, tmp = subtitle_filter(start, ass, fonts_dir)
     passlog = dst.parent / f"{dst.stem}-pass"
+    # -fps_mode passthrough：兩個階段都不補也不丟影格。沒指定的話，Ubuntu 24.04 的 ffmpeg 6.1 輸出到 null 時照原樣，
+    # 輸出 mp4 時卻會依時間戳補影格，兩階段影格數對不上，pass 2 的統計檔不夠用，x264 會出錯或當掉。
+    # 時間戳不規則的段落（例如直接複製剪出來的片段的最後一段、手機拍的可變影格率影片）都會遇到（12/19 實測）
     common = ["-c:v", "libx264", "-preset", x264_preset or preset(), "-profile:v", "high",
               "-level:v", level_for(info.width, info.height), "-pix_fmt", "yuv420p",
-              "-b:v", f"{int(kbps)}k", "-passlogfile", passlog]
+              "-b:v", f"{int(kbps)}k", "-fps_mode", "passthrough", "-passlogfile", passlog]
     vf_args = ["-vf", vf] if vf else []
     try:
         run([FFMPEG, "-hide_banner", "-nostdin", "-y", "-i", seg, "-an", *vf_args, *common,

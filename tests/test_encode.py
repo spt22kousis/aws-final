@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
 from app import encode
@@ -73,6 +75,37 @@ def test_split_probe_encode_merge(media, tmp_path):
     assert out_info.duration == pytest.approx(8, abs=0.15)
     # 小片段的兩階段編碼誤差比較大，這裡只確認量級對（±25%）
     assert final.stat().st_size == pytest.approx(target_mb * 1e6, rel=0.25)
+
+
+def frame_count(video) -> int:
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets",
+                          "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(video)],
+                         capture_output=True, text=True, check=True)
+    return int(out.stdout.strip())
+
+
+@needs_ffmpeg
+def test_two_pass_keeps_frames_on_irregular_timestamps(tmp_path, monkeypatch):
+    """兩個階段要拿到一樣多的影格，不然 pass 2 的統計檔不夠用，x264 會出錯（12/19 在 EC2 上，最後一段每次都失敗）。
+    Ubuntu 24.04 的 ffmpeg 6.1 輸出 mp4 時預設會依時間戳補影格，輸出到 null 則不會。筆電上的新版 ffmpeg 不會這樣，
+    所以在沒指定 -fps_mode 的 pass 2 補上 cfr，模擬 6.1 的預設。"""
+    src = tmp_path / "vfr.mp4"   # 前 1 秒 30fps，之後影格間隔變兩倍
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                    "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=2",
+                    "-vf", "setpts='if(lt(N,30),N,2*N-30)/30/TB'", "-fps_mode", "passthrough",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(src)], check=True)
+    real_run = encode.run
+
+    def run_like_ffmpeg61(args, cwd=None):
+        args = [str(a) for a in args]
+        if "-pass" in args and args[args.index("-pass") + 1] == "2" and "-fps_mode" not in args:
+            args = args[:-1] + ["-fps_mode", "cfr", args[-1]]
+        real_run(args, cwd)
+
+    monkeypatch.setattr(encode, "run", run_like_ffmpeg61)
+    out = tmp_path / "out.mp4"
+    encode.encode_segment(src, out, 300, x264_preset="ultrafast")
+    assert frame_count(out) == frame_count(src) == 60
 
 
 @needs_ffmpeg

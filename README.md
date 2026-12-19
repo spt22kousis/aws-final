@@ -374,8 +374,10 @@ ffmpeg -i in.mp4 -an -c:v copy -f segment -segment_time 10 -reset_timestamps 1 s
 # 3. 量複雜度
 ffmpeg -i seg_000.mp4 -c:v libx264 -preset ultrafast -crf 23 probe_000.mp4
 # 4. 正式轉檔（兩階段，-passlogfile 每段要不同）
-ffmpeg -y -i seg_000.mp4 -c:v libx264 -b:v 2400k -pass 1 -passlogfile p000 -f null /dev/null
-ffmpeg -i seg_000.mp4 -c:v libx264 -b:v 2400k -pass 2 -passlogfile p000 out_000.mp4
+#    -fps_mode passthrough：兩個階段都不補也不丟影格。ffmpeg 6.1 輸出 mp4 時預設會補影格、輸出到 null 不會，
+#    影格數對不上的話 x264 會出錯（12/19 部署時遇到）
+ffmpeg -y -i seg_000.mp4 -c:v libx264 -b:v 2400k -fps_mode passthrough -pass 1 -passlogfile p000 -f null /dev/null
+ffmpeg -i seg_000.mp4 -c:v libx264 -b:v 2400k -fps_mode passthrough -pass 2 -passlogfile p000 out_000.mp4
 # 5. 合併
 ffmpeg -f concat -safe 0 -i list.txt -i audio.m4a -c copy out.mp4
 # 6. 量畫質（需要有 libvmaf 的 ffmpeg）
