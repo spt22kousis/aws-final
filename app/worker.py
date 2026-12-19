@@ -7,7 +7,8 @@
 
 重點：
     - 一次只拿一則：c5.large 只有 2 vCPU，x264 自己會用滿。
-    - 轉檔期間每分鐘把訊息的隱藏時間延長到 3 分鐘；worker 死掉的話，3 分鐘內段落就回到佇列。
+    - 轉檔期間每分鐘把訊息的隱藏時間延長到 3 分鐘；worker 死掉的話，3 分鐘內段落就回到佇列；
+      一段處理超過 30 分鐘就不再延長（當成卡死），段落一樣會回到佇列。
     - 成功才刪訊息；輸出檔名固定、encoded 是 set，同一段轉兩次也不會出錯。
 
 執行：python -m app.worker
@@ -29,14 +30,22 @@ from . import encode
 
 VISIBILITY_SECONDS = 180
 HEARTBEAT_SECONDS = 60
-MAX_RECEIVES = 3           # 和 SQS 的 maxReceiveCount 一樣；第 3 次也失敗就把工作設成 failed
+MAX_SEGMENT_SECONDS = 1800  # 一段最多處理 30 分鐘，超過就當這台卡住了（見 heartbeat）
+MAX_RECEIVES = 3          # 和 SQS 的 maxReceiveCount 一樣；第 3 次也失敗就把工作設成 failed
 # 每個程式自己一份快取（同一台機器跑多個 worker 時才不會互搶同一個檔案）
 CACHE = Path(tempfile.gettempdir()) / "tc-cache" / str(os.getpid())
 CACHE_KEEP_SECONDS = 3600
 
 
-def heartbeat(receipt: str, stop: threading.Event) -> None:
+def heartbeat(receipt: str, stop: threading.Event, limit: float | None = None) -> None:
+    """處理中每分鐘延長隱藏時間。超過 limit 秒就不再延長：
+    worker 卡死（ffmpeg 或下載停住）時，訊息會在 3 分鐘後回到佇列給別台做，
+    不會一直「處理中」擋住縮回 0 台。"""
+    deadline = time.time() + (MAX_SEGMENT_SECONDS if limit is None else limit)
     while not stop.wait(HEARTBEAT_SECONDS):
+        if time.time() >= deadline:
+            print("這段處理太久，不再延長隱藏時間，讓別台重做", flush=True)
+            return
         try:
             c.sqs().change_message_visibility(QueueUrl=c.queue_url(), ReceiptHandle=receipt,
                                               VisibilityTimeout=VISIBILITY_SECONDS)
