@@ -452,7 +452,7 @@ Resources:
                 "metrics": [["AWS/AutoScaling", "GroupInServiceInstances", "AutoScalingGroupName", "${WorkerGroup}"],
                             ["AWS/AutoScaling", "GroupDesiredCapacity", "AutoScalingGroupName", "${WorkerGroup}"]]}},
               {"type": "metric", "x": 0, "y": 6, "width": 12, "height": 6, "properties": {
-                "title": "Worker CPU %", "region": "${AWS::Region}", "period": 60, "stat": "Average", "view": "timeSeries",
+                "title": "Worker CPU % (5-min average)", "region": "${AWS::Region}", "period": 300, "stat": "Average", "view": "timeSeries",
                 "metrics": [["AWS/EC2", "CPUUtilization", "AutoScalingGroupName", "${WorkerGroup}"]]}},
               {"type": "metric", "x": 12, "y": 6, "width": 12, "height": 6, "properties": {
                 "title": "Seconds per segment (by kind)", "region": "${AWS::Region}", "period": 60, "stat": "Average", "view": "timeSeries",
