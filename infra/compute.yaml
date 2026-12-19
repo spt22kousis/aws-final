@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   tc-compute - VPC (2 AZ, public/private, 2 NAT), S3/DynamoDB gateway endpoints, ALB,
-  control Auto Scaling Group (1), worker Auto Scaling Group (0-7, scales on SQS backlog), dashboard.
+  control Auto Scaling Group (1), worker Auto Scaling Group (0-5, scales on SQS backlog), dashboard.
   Needs the tc-storage stack first. Delete this stack at the end of every day (NAT and ALB cost money per hour).
 
 Parameters:
@@ -341,7 +341,8 @@ Resources:
         Version: !GetAtt WorkerLaunchTemplate.LatestVersionNumber
       VPCZoneIdentifier: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
       MinSize: "0"
-      MaxSize: "7"                    # Learner Lab 最多 9 台 EC2：worker 7 + 控制機 1 + 換機器的重疊 1。不要改大
+      MaxSize: "5"                    # Learner Lab 的 SCP 不准 Auto Scaling 群組的 Max 超過 5（12/19 實測，設 7 會 CREATE_FAILED）。不要改大
+      DesiredCapacity: "0"
       HealthCheckType: EC2
       HealthCheckGracePeriod: 300
       MetricsCollection:              # 實驗 1 要匯出 GroupInServiceInstances

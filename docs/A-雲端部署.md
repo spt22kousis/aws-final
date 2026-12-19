@@ -34,13 +34,13 @@
 | 機器 | 跑什麼 | systemd 服務名稱 |
 | --- | --- | --- |
 | 控制機 `tc-control`（固定 1 台） | API 和網頁（port 8000，ALB 後面）、控制迴圈（切段、分配、合併） | `api`、`control` |
-| worker `tc-worker`（0 到 7 台） | 從 SQS 拿段落轉檔 | `worker` |
+| worker `tc-worker`（0 到 5 台） | 從 SQS 拿段落轉檔 | `worker` |
 
 ## 2. 先知道的 Learner Lab 限制
 
 - **不能自己建 IAM role**。範本裡的機器都掛 `LabInstanceProfile`，它有 S3、SQS、DynamoDB、CloudWatch、Session Manager 的權限。
 - **Region 用 us-east-1**（主控台右上角 N. Virginia）。
-- **EC2 同時最多 9 台**，超過 20 台帳號會被停用。範本裡 worker 最多 7 台、控制機 1 台，**不要改大**。
+- **EC2 同時最多 9 台**，超過 20 台帳號會被停用。範本裡 worker 最多 5 台、控制機 1 台。worker 群組的 Max 設超過 5 會被 Learner Lab 的 SCP 擋（建 stack 時出現 `explicit deny in a service control policy`），**不要改大**。
 - 機器在 private subnet，不開 SSH。要進去就用 EC2 主控台的 **Connect → Session Manager**。
 - NAT Gateway 和 ALB **不用也照時數算錢**，每天收工要刪 `tc-compute`（第 8 節）。
 
@@ -136,7 +136,7 @@ python3 scripts/loadtest.py --api http://localhost:8000 --video ~/videos/clip108
 
 **規則**（寫在 `compute.yaml`）：
 
-- 佇列裡有段落在等（`ApproximateNumberOfMessagesVisible ≥ 1`）：加 worker。等的段落越多加越多：1–10 段加 1 台，11–30 段加 2 台，更多加 4 台。最多 7 台。
+- 佇列裡有段落在等（`ApproximateNumberOfMessagesVisible ≥ 1`）：加 worker。等的段落越多加越多：1–10 段加 1 台，11–30 段加 2 台，更多加 4 台。最多 5 台。
 - 佇列空了，而且沒有段落在轉（等待 + 轉檔中 = 0）**連續 5 分鐘**：worker 設成 0 台。這樣不會砍到正在轉的 worker。
 - SQS 的數據每分鐘才更新一次，還會延遲 1 到幾分鐘，所以加機器一定慢半拍。報告照實寫，這也是實驗 1(b) 要觀察的。
 
@@ -151,7 +151,7 @@ python3 scripts/loadtest.py --api http://localhost:8000 --video ~/videos/clip108
 | Failed segments | 一直是 0 |
 | API: healthy control machines | 一直是 1 |
 
-**實驗 1(a) 要固定台數**：C 會在主控台把 worker 群組的 Min、Max、Desired 都設成 N，擴展規則就動不到它。做完要改回 Min 0、Max 7、Desired 0。
+**實驗 1(a) 要固定台數**：C 會在主控台把 worker 群組的 Min、Max、Desired 都設成 N，擴展規則就動不到它。做完要改回 Min 0、Max 5、Desired 0。
 
 ## 7. 實驗 2：故障恢復
 

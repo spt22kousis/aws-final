@@ -169,7 +169,7 @@ A、B、C 三本詳細版手冊共用的操作都寫在這裡：開 Learner Lab�
 
 ## 任務 6 改 worker 台數
 
-平常 worker 是自動擴展（0 到 7 台）。實驗 1(a)、實驗 3 要**固定台數**，結果才能比。
+平常 worker 是自動擴展（0 到 5 台）。實驗 1(a)、實驗 3 要**固定台數**，結果才能比。
 
 1. 主控台 → **EC2** → 左邊選單拉到**最下面**，**Auto Scaling** 底下的 **Auto Scaling Groups**。
 2. 清單裡有兩個群組，名稱像 `tc-compute-WorkerGroup-xxxx` 和 `tc-compute-ControlGroup-xxxx`。點 **WorkerGroup** 那個的名稱（藍字）。**不要動 ControlGroup。**
@@ -179,9 +179,9 @@ A、B、C 三本詳細版手冊共用的操作都寫在這裡：開 Learner Lab�
    | 要做什麼 | Desired capacity | Min desired capacity | Max desired capacity |
    | --- | --- | --- | --- |
    | 固定 N 台 | N | N | N |
-   | **改回自動擴展**（實驗做完一定要） | `0` | `0` | `7` |
+   | **改回自動擴展**（實驗做完一定要） | `0` | `0` | `5` |
 
-   - **Max 絕對不要超過 7**。Learner Lab 同時最多 9 台 EC2，超過 20 台帳號會被停用。
+   - **Max 不能超過 5**：Learner Lab 的 SCP 會擋，按 Update 會出現 not authorized 的錯誤。
 5. 按右下 **Update**。
 6. 確認機器開好了（固定 N 台的時候）：
    1. 左邊 **Instances**，搜尋框打 `tc-worker`。
@@ -301,6 +301,7 @@ SQS 的數字每分鐘才更新一次，還會延遲 1 到幾分鐘，所以圖�
 1. CloudFormation → **Stacks** → 點失敗的那個 stack 名稱 → 上方 **Events** 分頁。
 2. 事件是**新的在上面**。往下捲，找**最早**出現的紅色 **CREATE_FAILED**（或 **DELETE_FAILED**）。
    - **Status reason** 寫 `Resource creation cancelled` 的不是原因，是被別的錯誤拖累的，要再往下找。
+   - 寫 `explicit deny in a service control policy` 的，是設定超過 Learner Lab 的限制（12/19 遇過：worker 群組 Max 設 7）。確認範本是最新版再建一次。
 3. 把那一列的 **Logical ID** 和 **Status reason** 截圖，或用滑鼠選起來複製。
 
 **網頁打不開、工作卡住或失敗**
