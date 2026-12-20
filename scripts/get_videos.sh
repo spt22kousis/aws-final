@@ -81,8 +81,8 @@ EOF
   exit 1
 }
 
-clip() {  # 來源 起點秒數 秒數 輸出：不重新編碼影像，音訊轉 AAC
-  ff -ss "$2" -i "$1" -t "$3" -map 0:v:0 -map '0:a:0?' -sn -c:v copy -c:a aac -b:a 192k "$4"
+clip() {  # 來源 起點秒數 秒數 輸出：不重新編碼影像，音訊轉雙聲道 AAC
+  ff -ss "$2" -i "$1" -t "$3" -map 0:v:0 -map '0:a:0?' -sn -c:v copy -c:a aac -ac 2 -b:a 192k "$4"
 }
 
 BBB=${BBB_FILE:-bbb_1080p.mp4}

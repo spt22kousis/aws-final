@@ -100,8 +100,10 @@ def level_for(width: int, height: int) -> str:
 # ---------- 控制機：抽音訊、切段、合併 ----------
 
 def extract_audio(src: Path, dst: Path, kbps: int | None = None) -> None:
+    # -ac 2：把多聲道或非標準聲道配置（例如 Sintel 的 "6 channels"）降混為雙聲道，
+    # 避免 FFmpeg native aac 報 "Unsupported channel layout" 且符合 128 kbps 音訊規格。
     run([FFMPEG, "-hide_banner", "-nostdin", "-y", "-i", src, "-map", "0:a:0", "-vn",
-         "-c:a", "aac", "-b:a", f"{kbps or audio_kbps()}k", dst])
+         "-c:a", "aac", "-ac", "2", "-b:a", f"{kbps or audio_kbps()}k", dst])
 
 
 @dataclass
@@ -257,10 +259,31 @@ def audio_output_suffix(src_name: str, has_video: bool) -> str:
     return ".mkv" if has_video else ".m4a"
 
 
+def audio_layouts(path: Path) -> list[str]:
+    """每個音軌的聲道配置，例如 stereo、5.1；不知道的是 unknown 或 "6 channels"。"""
+    proc = subprocess.run(
+        [FFPROBE, "-v", "error", "-select_streams", "a", "-show_entries", "stream=channel_layout",
+         "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return [line.strip().strip(",") for line in proc.stdout.splitlines()]
+
+
+def unknown_layout(layout: str) -> bool:
+    return layout in ("", "unknown") or layout.endswith("channels")
+
+
 def audio_only(src: Path, dst: Path, kbps: int = 256) -> None:
-    """視訊直接複製，音訊轉 AAC。"""
+    """視訊直接複製，音訊轉 AAC。
+
+    聲道配置不明的音軌（例如 Sintel 的 "6 channels"）降成雙聲道：
+    ffmpeg 6.1 的 aac 編碼器遇到會報 Unsupported channel layout。
+    5.1 這種配置清楚的保持原樣，不把環繞聲道丟掉。"""
     args = [FFMPEG, "-hide_banner", "-nostdin", "-y", "-i", src, "-map", "0:V?", "-map", "0:a",
             "-c:v", "copy", "-c:a", "aac", "-b:a", f"{kbps}k"]
+    for k, layout in enumerate(audio_layouts(src)):
+        if unknown_layout(layout):
+            # -ac 不能只套用到某一軌（會全部降成雙聲道），所以用每軌各自的濾鏡
+            args += [f"-filter:a:{k}", "aformat=channel_layouts=stereo"]
     if dst.suffix.lower() in MP4_LIKE | {".m4a"}:
         args += ["-movflags", "+faststart"]
     run(args + [dst])
