@@ -36,7 +36,10 @@ def vmaf_scores(ffmpeg: str, dist: Path, ref: Path, threads: int) -> list[float]
     with tempfile.TemporaryDirectory() as d:
         log = Path(d) / "vmaf.json"
         # 濾鏡參數裡的路徑要跳脫；放在暫存資料夾、用相對路徑最簡單
-        graph = (f"[0:v]setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];"
+        # libvmaf 是照時間戳配對影格。原片如果來自 mkv（時間戳只到毫秒，24fps 變成 0.042、0.083…），
+        # 成品是精確的 1/24 秒，大約每 3 格就配錯一格，分數會掉很多（12/20 實測 92.7 → 73.7）。
+        # 所以兩邊都改成「第幾格」，照順序一格對一格。
+        graph = (f"[0:v]settb=1/1000,setpts=N[d];[1:v]settb=1/1000,setpts=N[r];"
                  f"[d][r]libvmaf=log_fmt=json:log_path=vmaf.json:n_threads={threads}")
         proc = subprocess.run([ffmpeg, "-hide_banner", "-nostdin", "-i", str(dist.resolve()),
                                "-i", str(ref.resolve()), "-lavfi", graph, "-f", "null", "-"],
@@ -46,6 +49,19 @@ def vmaf_scores(ffmpeg: str, dist: Path, ref: Path, threads: int) -> list[float]
             sys.exit(f"VMAF 失敗（ffmpeg 有 libvmaf 嗎？）：\n{tail}")
         data = json.loads(log.read_text(encoding="utf-8"))
     return [f["metrics"]["vmaf"] for f in data["frames"]]
+
+
+def frame_count(ffmpeg: str, path: Path) -> int | None:
+    """數解碼後的影格（edit list 藏起來的不算）。ffprobe 和 ffmpeg 放在同一個資料夾。"""
+    exe = Path(ffmpeg)
+    probe = exe.with_name("ffprobe" + exe.suffix) if exe.parent != Path(".") else "ffprobe"
+    try:
+        out = subprocess.run([str(probe), "-v", "error", "-select_streams", "v:0", "-count_frames",
+                              "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(path)],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+        return int(out.strip().split(",")[0])
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def main() -> int:
@@ -59,6 +75,11 @@ def main() -> int:
     ap.add_argument("--threads", type=int, default=os.cpu_count() or 2)
     args = ap.parse_args()
 
+    # 照順序配對的前提是兩邊格數一樣；不一樣就是轉檔多了或少了格，分數不能信
+    n_out, n_ref = frame_count(args.ffmpeg, args.output), frame_count(args.ffmpeg, args.reference)
+    if n_out and n_ref and n_out != n_ref:
+        print(f"注意：成品 {n_out} 格、原片 {n_ref} 格，格數不同，後面的影格會配錯，這筆分數不可信",
+              file=sys.stderr)
     scores = vmaf_scores(args.ffmpeg, args.output, args.reference, args.threads)
     size_mb = args.output.stat().st_size / 1e6
     row = {
