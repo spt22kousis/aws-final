@@ -184,6 +184,7 @@ def test_audio_only(media, tmp_path):
     assert info.has_video and info.has_audio
 
 
+
 def _channels(path):
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
                           "stream=channels", "-of", "csv=p=0", str(path)],
@@ -192,15 +193,14 @@ def _channels(path):
 
 
 @needs_ffmpeg
-def test_audio_only_downmixes_unknown_layout_only(tmp_path):
+def test_audio_only_always_stereo(tmp_path):
     # 第 1 軌：6 聲道但配置不明（像 Sintel，mka 裡的 PCM 不存配置）；第 2 軌：正常的 5.1（FLAC 會存）
     src = tmp_path / "src.mka"
     split = "".join(f"[a{i}]" for i in range(6))
     ff("-f", "lavfi", "-i", "sine=d=1", "-f", "lavfi", "-i", "sine=f=660:d=1",
-        "-filter_complex", f"[0]asplit=6{split};{split}join=inputs=6:channel_layout=6c[u];"
-                           "[1]pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0[s]",
-        "-map", "[u]", "-map", "[s]", "-c:a:0", "pcm_s16le", "-c:a:1", "flac", src)
-    assert encode.unknown_layout(encode.audio_layouts(src)[0])
+       "-filter_complex", f"[0]asplit=6{split};{split}join=inputs=6:channel_layout=6c[u];"
+                          "[1]pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0[s]",
+       "-map", "[u]", "-map", "[s]", "-c:a:0", "pcm_s16le", "-c:a:1", "flac", src)
     out = tmp_path / "out.m4a"
     encode.audio_only(src, out)
-    assert _channels(out) == [2, 6]
+    assert _channels(out) == [2, 2]

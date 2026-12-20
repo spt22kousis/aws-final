@@ -4,7 +4,7 @@
     PRESET          正式轉檔的 x264 preset（預設 medium）
     SEGMENT_SECONDS 預設段長（預設 10）
     AUDIO_KBPS      音訊位元率（預設 128）
-    ALPHA           依複雜度分配的指數（預設 1.0）
+    ALPHA           依複雜度分配的指數（預設 0.75，實驗 3(a) 的結果）
     OVERHEAD        封裝額外空間的比例（預設 0.015）
 """
 
@@ -38,7 +38,7 @@ MIN_KBPS = 50            # 每段視訊位元率的下限
 
 
 def default_alpha() -> float:
-    return float(os.environ.get("ALPHA", "1.0"))
+    return float(os.environ.get("ALPHA", "0.75"))
 
 
 def default_overhead() -> float:
@@ -259,31 +259,13 @@ def audio_output_suffix(src_name: str, has_video: bool) -> str:
     return ".mkv" if has_video else ".m4a"
 
 
-def audio_layouts(path: Path) -> list[str]:
-    """每個音軌的聲道配置，例如 stereo、5.1；不知道的是 unknown 或 "6 channels"。"""
-    proc = subprocess.run(
-        [FFPROBE, "-v", "error", "-select_streams", "a", "-show_entries", "stream=channel_layout",
-         "-of", "csv=p=0", str(path)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace")
-    return [line.strip().strip(",") for line in proc.stdout.splitlines()]
-
-
-def unknown_layout(layout: str) -> bool:
-    return layout in ("", "unknown") or layout.endswith("channels")
-
-
 def audio_only(src: Path, dst: Path, kbps: int = 256) -> None:
-    """視訊直接複製，音訊轉 AAC。
+    """視訊直接複製，音訊轉 AAC，一律雙聲道。
 
-    聲道配置不明的音軌（例如 Sintel 的 "6 channels"）降成雙聲道：
-    ffmpeg 6.1 的 aac 編碼器遇到會報 Unsupported channel layout。
-    5.1 這種配置清楚的保持原樣，不把環繞聲道丟掉。"""
+    社團的片都是雙聲道，不需要保留 5.1；而且聲道配置不明的音軌（例如 Sintel 的
+    "6 channels"）ffmpeg 6.1 的 aac 編碼器會報 Unsupported channel layout，降成雙聲道最單純。"""
     args = [FFMPEG, "-hide_banner", "-nostdin", "-y", "-i", src, "-map", "0:V?", "-map", "0:a",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", f"{kbps}k"]
-    for k, layout in enumerate(audio_layouts(src)):
-        if unknown_layout(layout):
-            # -ac 不能只套用到某一軌（會全部降成雙聲道），所以用每軌各自的濾鏡
-            args += [f"-filter:a:{k}", "aformat=channel_layouts=stereo"]
+            "-c:v", "copy", "-c:a", "aac", "-ac", "2", "-b:a", f"{kbps}k"]
     if dst.suffix.lower() in MP4_LIKE | {".m4a"}:
         args += ["-movflags", "+faststart"]
     run(args + [dst])

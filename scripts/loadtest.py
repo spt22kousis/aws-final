@@ -239,7 +239,7 @@ def main() -> int:
                     help="改成指定視訊平均位元率（kbps），和 --target-mb 二選一")
     ap.add_argument("--method", choices=["complexity", "uniform"], default="complexity",
                     help="位元分配方法（實驗 3(a) 用，預設 complexity）")
-    ap.add_argument("--alpha", type=float, help="依複雜度分配的指數（實驗 3(a)，預設用伺服器的 1.0）")
+    ap.add_argument("--alpha", type=float, help="依複雜度分配的指數（實驗 3(a)，預設用伺服器的 0.75）")
     ap.add_argument("--segment-seconds", type=float, help="段長秒數（實驗 3(b)，預設用伺服器的 10）")
     ap.add_argument("--subtitle", type=Path, help="task=subtitle 時的 .ass")
     ap.add_argument("--font", type=Path, action="append", default=[], help="字型檔，可以給多次")

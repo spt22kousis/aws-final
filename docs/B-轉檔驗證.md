@@ -87,7 +87,7 @@ ffmpeg -ss 39.5 -i out.mp4 -frames:v 30 -q:v 2 frame_%02d.jpg
 | --- | --- | --- | --- |
 | `Preset` | medium | 建 `tc-compute` 時的參數；或改控制機和 worker 的 `/etc/transcode.env` 裡的 `PRESET` 再重啟 | 速度和畫質 |
 | 段長 | 10 秒 | 每支工作可以指定：壓測腳本 `--segment-seconds 5`；全部預設在 `/etc/transcode.env` 加 `SEGMENT_SECONDS=5` 再重啟 `control` | 實驗 3(b) |
-| alpha | 1.0 | 每支工作可以指定：壓測腳本 `--alpha 0.75`；全部預設在控制機 `/etc/transcode.env` 加 `ALPHA=0.75` | 實驗 3(a)。越大越偏向複雜的段。0 是每段一樣多位元（段長不同時和 `--method uniform` 不一樣，對照組要用 uniform） |
+| alpha | 0.75 | 每支工作可以指定：壓測腳本 `--alpha 1.0`；全部預設在控制機 `/etc/transcode.env` 加 `ALPHA=1.0` | 實驗 3(a)。越大越偏向複雜的段；0.75 是實驗 3(a) 的結果。0 是每段一樣多位元（段長不同時和 `--method uniform` 不一樣，對照組要用 uniform） |
 | overhead | 0.015 | 控制機 `/etc/transcode.env` 加 `OVERHEAD=0.02` 再 `systemctl restart control` | 成品一直超過目標就調大，一直不到就調小 |
 | 分配方法 | complexity | 壓測腳本 `--method uniform` | 實驗 3(a) 的平均分配對照組 |
 | 音訊位元率 | 128k | `/etc/transcode.env` 加 `AUDIO_KBPS=160` | |

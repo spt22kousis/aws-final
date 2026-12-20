@@ -208,7 +208,7 @@
 - 產生預先簽名的 PUT 網址時不要指定 `ContentType`，不然腳本和瀏覽器送的 Content-Type 對不上，S3 會回 403。
 - 不想指定大小時，改帶 `video_kbps`（視訊的平均位元率，50 到 100000），和 `target_mb` 二選一。依複雜度分配時，複雜的段落分得多、簡單的分得少，依段長加權的平均等於 `video_kbps`；音訊另外照預設的 128 kbps。
 - `task` 是 `audio` 時 `target_mb`、`video_kbps` 都不用給（照音訊的預設位元率）。
-- `POST /api/jobs` 另外可以帶 `segment_seconds`（段長，實驗 3(b)）和 `alpha`（依複雜度分配的指數，實驗 3(a)），沒帶就用伺服器的預設值（10 秒、1.0）。
+- `POST /api/jobs` 另外可以帶 `segment_seconds`（段長，實驗 3(b)）和 `alpha`（依複雜度分配的指數，實驗 3(a)），沒帶就用伺服器的預設值（10 秒、0.75）。
 - `GET /api/jobs/{job_id}` 另外回傳 `phase`（`probe` 或 `encode`）、`probe_done`（量完複雜度的段數）、`target_mb`、`video_kbps`、`duration`（片長秒數，切段後才有），網頁用來顯示進度和平均位元率。
 
 ### 共用約定（A 和 B 都照這個寫）
